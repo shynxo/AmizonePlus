@@ -209,6 +209,7 @@ private fun Main(vm: AppViewModel, s: UiState) {
     CompositionLocalProvider(
         LocalMenu provides MenuController(menuOpen, ::openMenu, { closeMenu() }) { r -> if (!menuMounted) menuAnchor = r },
         com.student.amizoneplus.ui.pets.LocalPetWorld provides pets,
+        com.student.amizoneplus.ui.shell.LocalRailRight provides s.settings.railRight,
     ) {
         Box(Modifier.fillMaxSize()) {
           // Everything here (screens + status bar + nav) is what the quick menu blurs.
@@ -220,7 +221,7 @@ private fun Main(vm: AppViewModel, s: UiState) {
                 val swipe = remember { Animatable(0f) }
                 val routeNow by androidx.compose.runtime.rememberUpdatedState(route)
                 val swipeEnabled = !menuMounted && web == null && !gallery && !aboutShown
-                Box(Modifier.fillMaxSize().padding(start = com.student.amizoneplus.ui.shell.railInset())
+                Box(Modifier.fillMaxSize()
                     .pointerInput(swipeEnabled) {
                         if (!swipeEnabled) return@pointerInput
                         var total = 0f
@@ -280,7 +281,8 @@ private fun Main(vm: AppViewModel, s: UiState) {
                 }
             }
             com.student.amizoneplus.ui.shell.StatusBlur(hazeState)
-            com.student.amizoneplus.ui.shell.BottomNav(if (aboutOpen) Route.More else route, ::go, hazeState, onBack = { closeAbout() })
+            com.student.amizoneplus.ui.shell.BottomNav(if (aboutOpen) Route.More else route, ::go, hazeState, onBack = { closeAbout() },
+                railRight = s.settings.railRight, onFlipRail = { vm.updateSettings { it.copy(railRight = !it.railRight) } })
           }
             // Pets roam above the screens and the nav (so they can be carried onto a tab).
             com.student.amizoneplus.ui.pets.PetLayer(pets, s.settings.pets, active = !menuMounted && web == null && !gallery && s.celebrate == null)

@@ -97,6 +97,8 @@ fun ScheduleScreen(s: UiState, onRefresh: () -> Unit, banner: (@Composable () ->
                     T(SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(now)), Type.label, color = P.onHero)
                 }
             }
+            if (com.student.amizoneplus.ui.shell.isWide()) com.student.amizoneplus.ui.kit.Graffiti("ON TIME", "8:15 club", P.onHero,
+                Modifier.padding(top = 20.dp), height = 300.dp, second = "ish", tags = listOf("tick tock", "no proxy"))
         },
     ) {
         Segmented(listOf("classes" to "Timetable", "exams" to (if (exams.isNotEmpty()) "Exams · ${exams.size}" else "Exams")), tab, { tab = it })

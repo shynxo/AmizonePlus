@@ -194,6 +194,8 @@ private fun SubjectList(
                 if (c == null) Column {
                     SubjectBars(shown, t, s, Modifier.fillMaxWidth(), this@SharedTransitionLayout, this@AnimatedContent) { onOpen(it) }
                     if (shown.isEmpty()) T("No subjects here.", Type.body, sub = true, modifier = Modifier.padding(top = 8.dp))
+                    if (com.student.amizoneplus.ui.shell.isWide()) com.student.amizoneplus.ui.kit.Graffiti("KEEP IT UP", "attendance", P.text,
+                        Modifier.padding(top = 24.dp), height = 300.dp, second = "75 or bust", tags = listOf("proxy? nah", "front row"))
                 } else ExpandedSubject(s, c, updateSettings, { onOpen(null) }, { openLms(c.code) }, this@SharedTransitionLayout, this@AnimatedContent)
             }
         }

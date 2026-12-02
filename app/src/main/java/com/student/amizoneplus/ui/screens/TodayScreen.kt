@@ -174,6 +174,8 @@ fun TodayScreen(
     PlainPage(s.refreshing, onRefresh, banner, aside = if (wide) ({
         Rise(1) { attendanceCard() }
         Rise(2) { UpcomingExamsCard(data?.exams?.exams.orEmpty(), now) { go(Route.Schedule) } }
+        Rise(3) { com.student.amizoneplus.ui.kit.Graffiti("NO BUNK", "since day 1", P.text, height = 360.dp,
+            second = "(mostly)", tags = listOf("study szn", "B-tech")) }
     }) else null) {
         // Greeting row
         Rise(i++) {
@@ -286,7 +288,8 @@ fun TodayScreen(
 
         if (today.isNotEmpty()) Rise(i++) { SectionLabel("TODAY") }
         today.forEach { c -> Rise(i++) { ClassRow(c) } }
-        if (wide) Rise(i++) { com.student.amizoneplus.ui.kit.Graffiti("STAY PRESENT", "amizone+", P.text, Modifier.padding(top = 8.dp)) }
+        if (wide) Rise(i++) { com.student.amizoneplus.ui.kit.Graffiti("STAY PRESENT", "amizone+", P.text, Modifier.padding(top = 8.dp),
+            second = "or don't", tags = listOf("shynxo", "75% gang")) }
         Rise(i++) {
             val line = remember { com.student.amizoneplus.ui.kit.Quips.footer() }
             T(line, Type.caption, faint = true, align = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))

@@ -1,5 +1,7 @@
 package com.student.amizoneplus.ui.shell
 
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.foundation.layout.fillMaxHeight
 import com.student.amizoneplus.ui.kit.SquircleShape
 import androidx.compose.animation.animateColorAsState
@@ -158,6 +160,7 @@ fun MenuGlyph(t: () -> Float, color: Color, modifier: Modifier = Modifier) {
 /** A round menu button (cream), the same one the open menu shows as its close button. */
 @Composable
 fun MenuCircleButton(size: androidx.compose.ui.unit.Dp = 48.dp, bg: Color = P.cream, fg: Color = P.onCream) {
+    if (isWide()) return // tablets: the menu button lives in the side rail
     val menu = LocalMenu.current
     Box(
         Modifier.menuAnchor(menu).perch().size(size).press({ menu.toggle() }, Feel.Select, 0.9f).background(bg, com.student.amizoneplus.ui.kit.SquircleShape(50)),
@@ -265,7 +268,7 @@ fun HeroPage(
         Row(Modifier.fillMaxSize().background(heroColor)) {
             Column(
                 Modifier.weight(0.42f).fillMaxHeight().verticalScroll(rememberScrollState())
-                    .padding(top = statusTop + 8.dp, start = L.page + 8.dp, end = L.page, bottom = navClearance),
+                    .padding(top = statusTop + 8.dp, start = maxOf(railInset(), L.page + 8.dp), end = L.page, bottom = navClearance),
                 content = hero,
             )
             StretchRefresh(refreshing, onRefresh, Modifier.weight(0.58f).fillMaxHeight()) {
@@ -274,7 +277,7 @@ fun HeroPage(
                         .padding(top = statusTop + 8.dp)
                         .background(P.sheet, SquircleShape(topStart = L.sheetRadius, bottomStart = L.sheetRadius))
                         .verticalScroll(scroll)
-                        .padding(start = L.page + 4.dp, end = L.page + 8.dp, top = 22.dp, bottom = navClearance),
+                        .padding(start = L.page + 4.dp, end = L.page + 8.dp + railEndInset(), top = 22.dp, bottom = navClearance),
                     verticalArrangement = Arrangement.spacedBy(L.block),
                 ) {
                     banner?.invoke()
@@ -360,7 +363,7 @@ fun PlainPage(
         StretchRefresh(refreshing, onRefresh, Modifier.fillMaxSize().background(P.bg)) {
             Column(
                 Modifier.fillMaxSize().background(P.bg).verticalScroll(rememberScrollState())
-                    .padding(top = statusTop + 10.dp, start = L.page + 8.dp, end = L.page + 8.dp, bottom = navClearance),
+                    .padding(top = statusTop + 10.dp, start = maxOf(railInset(), L.page + 8.dp), end = L.page + 8.dp + railEndInset(), bottom = navClearance),
                 verticalArrangement = Arrangement.spacedBy(L.block),
             ) {
                 banner?.invoke()
@@ -415,8 +418,10 @@ fun BottomNav(
     blurAlpha: () -> Float = { 1f }, onBack: (() -> Unit)? = null,
     /** A bar shown just above the nav (e.g. the attendance target on Subjects), outside the blur. */
     accessory: (@Composable () -> Unit)? = null,
+    railRight: Boolean = false,
+    onFlipRail: () -> Unit = {},
 ) {
-    if (isWide()) { NavRail(route, onChange, onBack); return }
+    if (isWide()) { NavRail(route, onChange, onBack, railRight, onFlipRail); return }
     val haptics = LocalHaptics.current
     val pets = com.student.amizoneplus.ui.pets.LocalPetWorld.current
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -564,7 +569,13 @@ fun PillNav(route: Route, onChange: (Route) -> Unit, hazeState: HazeState, modif
 
 /** Width the tablet nav rail takes from the left edge (0 on phones). */
 @Composable
-fun railInset(): Dp = if (isWide()) RAIL_W + 28.dp else 0.dp
+fun railInset(): Dp = if (isWide() && !LocalRailRight.current) BAY_W + 20.dp else 0.dp
+/** Space the rail takes on the right, when it's been moved there. */
+@Composable
+fun railEndInset(): Dp = if (isWide() && LocalRailRight.current) BAY_W + 20.dp else 0.dp
+/** Which edge the tablet rail sits on (set in AppRoot from Settings). */
+val LocalRailRight = androidx.compose.runtime.compositionLocalOf { false }
+private val BAY_W = 16.dp + 68.dp + 14.dp
 private val RAIL_W = 68.dp
 
 /**
@@ -573,7 +584,7 @@ private val RAIL_W = 68.dp
  * as the phone pill; on About it shrinks to a round back button.
  */
 @Composable
-private fun NavRail(route: Route, onChange: (Route) -> Unit, onBack: (() -> Unit)?) {
+private fun NavRail(route: Route, onChange: (Route) -> Unit, onBack: (() -> Unit)?, right: Boolean, onFlip: () -> Unit) {
     val haptics = LocalHaptics.current
     val pets = com.student.amizoneplus.ui.pets.LocalPetWorld.current
     val pad = 6.dp
@@ -599,9 +610,42 @@ private fun NavRail(route: Route, onChange: (Route) -> Unit, onBack: (() -> Unit
         if (isBack) 1f else 0f, tween(if (isBack) 220 else 110, delayMillis = if (isBack) 90 else 0), label = "railBack",
     )
     LaunchedEffect(Unit) { pets?.navTop = 0f } // pets walk along the bottom of the screen on tablets
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+    val menu = LocalMenu.current
+    val menuSize = 56.dp
+    val gap = 14.dp
+    val bayPad = 16.dp
+    val flipSize = 40.dp
+    val bayH = bayPad * 2 + menuSize + gap + h + gap + flipSize
+    Box(Modifier.fillMaxSize(), contentAlignment = if (right) Alignment.CenterEnd else Alignment.CenterStart) {
+        // The bay: the nav's own dark shape, growing out of the screen's left edge with soft
+        // concave flares above and below, so it reads as carved from the edge, not stuck on.
+        androidx.compose.foundation.Canvas(Modifier.size(BAY_W, bayH + 64.dp).graphicsLayer { if (right) scaleX = -1f }) {
+            val f = 32.dp.toPx()            // flare
+            val r = 34.dp.toPx()            // outer corner
+            val top = f; val bottom = size.height - f; val wpx = size.width
+            val p = androidx.compose.ui.graphics.Path().apply {
+                moveTo(0f, top - f)
+                cubicTo(0f, top - f * 0.35f, f * 0.35f, top, f, top)
+                lineTo(wpx - r, top)
+                cubicTo(wpx - r * 0.2f, top, wpx, top + r * 0.2f, wpx, top + r)
+                lineTo(wpx, bottom - r)
+                cubicTo(wpx, bottom - r * 0.2f, wpx - r * 0.2f, bottom, wpx - r, bottom)
+                lineTo(f, bottom)
+                cubicTo(f * 0.35f, bottom, 0f, bottom + f * 0.35f, 0f, bottom + f)
+                close()
+            }
+            drawPath(p, P.nav)
+        }
+        Column(Modifier.padding(start = if (right) 0.dp else bayPad, end = if (right) bayPad else 0.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        // Menu button, at the top of the rail (the quick menu opens from here).
         Box(
-            Modifier.padding(start = 16.dp).size(RAIL_W, h)
+            Modifier.menuAnchor(menu).size(menuSize).press({ menu.toggle() }, Feel.Select, 0.9f)
+                .background(P.cream, com.student.amizoneplus.ui.kit.SquircleShape(50)),
+            contentAlignment = Alignment.Center,
+        ) { MenuGlyph({ 0f }, P.onCream, Modifier.size(menuSize * 0.42f)) }
+        Spacer(Modifier.height(gap))
+        Box(
+            Modifier.size(RAIL_W, h)
                 .then(
                     if (isBack) Modifier.press({ onBack?.invoke() }, Feel.Select, 0.9f)
                     else Modifier.pointerInput(slotPx) {
@@ -617,7 +661,7 @@ private fun NavRail(route: Route, onChange: (Route) -> Unit, onBack: (() -> Unit
                         }
                     },
                 )
-                .background(P.nav.copy(alpha = 0.94f), androidx.compose.foundation.shape.RoundedCornerShape(50)).padding(pad),
+                .background(Color.White.copy(alpha = 0.04f), androidx.compose.foundation.shape.RoundedCornerShape(50)).padding(pad),
             contentAlignment = Alignment.Center,
         ) {
             if (tabsAlpha > 0.01f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = tabsAlpha }) {
@@ -640,6 +684,17 @@ private fun NavRail(route: Route, onChange: (Route) -> Unit, onBack: (() -> Unit
                     .background(P.sky, androidx.compose.foundation.shape.RoundedCornerShape(50)),
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = P.onHero, modifier = Modifier.size(22.dp)) }
+        }
+        // Flip the rail to the other edge (for left- or right-thumb use).
+        Spacer(Modifier.height(gap))
+        Box(
+            Modifier.size(flipSize).press({ haptics.select(); onFlip() }, Feel.Select, 0.88f)
+                .background(Color.White.copy(alpha = 0.06f), com.student.amizoneplus.ui.kit.SquircleShape(50)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(if (right) Icons.AutoMirrored.Outlined.KeyboardArrowLeft else Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                "Move the nav to the other side", tint = Color(0xFFDCDCE0), modifier = Modifier.size(20.dp))
+        }
         }
     }
 }

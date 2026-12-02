@@ -97,6 +97,8 @@ data class Settings(
     val reminderMinutes: Int = 10,
     val examReminders: Boolean = true,
     val haptics: Boolean = true,
+    /** Tablets: nav rail on the right edge instead of the left. */
+    val railRight: Boolean = false,
     val creditOverrides: Map<String, Double> = emptyMap(), // old (credits-based) — no longer used
     val weeklyOverrides: Map<String, Double> = emptyMap(), // course code -> classes per week, set by you
     val pets: String = "both", // "cat", "dog", "both" or "none"

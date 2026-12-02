@@ -240,20 +240,21 @@ fun QuickMenuOverlay(
                 },
         ) {
             // Title, level with the button.
-            val titleTop = with(density) { btn.center.y.toDp() } - 16.dp
+            val wideMenu = com.student.amizoneplus.ui.shell.isWide()
+            val titleTop = if (wideMenu) statusTop + 22.dp else with(density) { btn.center.y.toDp() } - 16.dp
             T("AMIZONE+", Type.headline, modifier = Modifier
-                .padding(start = L.page, top = titleTop.coerceAtLeast(0.dp))
+                .padding(start = if (wideMenu) maxOf(com.student.amizoneplus.ui.shell.railInset(), L.page) else L.page, top = titleTop.coerceAtLeast(0.dp))
                 .graphicsLayer {
                     val a = progress().coerceIn(0f, 1f)
                     alpha = ((a - 0.2f) / 0.4f).coerceIn(0f, 1f)
                     translationX = -12.dp.toPx() * (1f - a)
                 })
 
-            val listTop = with(density) { btn.bottom.toDp() } + 18.dp
+            val listTop = if (wideMenu) statusTop + 82.dp else with(density) { btn.bottom.toDp() } + 18.dp
             // Tablets: the list keeps a phone-ish width, right-aligned under the button.
             val wide = com.student.amizoneplus.ui.shell.isWide()
             if (wide) WideMenu(
-                Modifier.padding(top = listTop, start = com.student.amizoneplus.ui.shell.railInset())
+                Modifier.padding(top = listTop, start = maxOf(com.student.amizoneplus.ui.shell.railInset(), L.page), end = com.student.amizoneplus.ui.shell.railEndInset())
                     .heightIn(max = with(density) { screen.height.toDp() } - listTop)
                     .onGloballyPositioned { listBottom = it.boundsInWindow().bottom },
                 appear = { i -> rowIn[i].value },
