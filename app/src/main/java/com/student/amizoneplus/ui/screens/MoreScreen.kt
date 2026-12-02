@@ -1,5 +1,7 @@
 package com.student.amizoneplus.ui.screens
 
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.text.drawText
 import com.student.amizoneplus.ui.kit.SquircleShape
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -391,40 +393,71 @@ private fun ResultsSheet(s: UiState, onClose: () -> Unit) {
     }
 }
 
-/** Tablets: SGPA per semester as bars, with the CGPA trend as a line. Tap for full results. */
+/**
+ * Tablets: each semester's SGPA as a bar, and your CGPA after that semester as a dot on a line.
+ * Amizone leaves the CGPA blank for the first semester (it's the same as that SGPA), so a
+ * missing CGPA is filled from the SGPA rather than drawn as 0. The scale fits your numbers,
+ * with labelled gridlines, so small differences are readable. Tap for full results.
+ */
 @Composable
 private fun SemesterChart(sems: List<com.student.amizoneplus.data.SemesterResult>, onOpen: () -> Unit) {
+    // CGPA after each semester; blank (0) on the first one means "same as the SGPA".
+    val cgpa = sems.mapIndexed { i, sm -> if (sm.cgpa > 0) sm.cgpa else if (i == 0) sm.sgpa else null }
+    val values = sems.map { it.sgpa }.filter { it > 0 } + cgpa.filterNotNull()
+    val lo = (kotlin.math.floor((values.minOrNull() ?: 5.0) - 0.5)).coerceIn(0.0, 9.0)
+    val hi = (kotlin.math.ceil((values.maxOrNull() ?: 10.0) + 0.3)).coerceIn(lo + 1, 10.0)
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     Column(
         Modifier.padding(top = 14.dp).fillMaxWidth().press(onOpen, Feel.Tap, 0.98f)
             .background(P.onHero.copy(alpha = 0.08f), SquircleShape(24.dp)).padding(18.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             T("SEMESTERS", Type.title, color = P.onHero, modifier = Modifier.weight(1f))
-            T("SGPA bars · CGPA line", Type.caption, color = P.onHero.copy(alpha = 0.6f))
+            // Legend.
+            Box(Modifier.size(10.dp).background(P.onHero.copy(alpha = 0.85f), SquircleShape(3.dp)))
+            T(" SGPA", Type.caption, color = P.onHero.copy(alpha = 0.7f))
+            Spacer(Modifier.width(12.dp))
+            Box(Modifier.size(10.dp).background(P.cream, androidx.compose.foundation.shape.CircleShape))
+            T(" CGPA", Type.caption, color = P.onHero.copy(alpha = 0.7f))
         }
-        val lo = 5.0; val hi = 10.0
-        androidx.compose.foundation.Canvas(Modifier.padding(top = 14.dp).fillMaxWidth().height(150.dp)) {
+        androidx.compose.foundation.Canvas(Modifier.padding(top = 14.dp).fillMaxWidth().height(170.dp)) {
+            val axisW = 30.dp.toPx()
+            val plotW = size.width - axisW
             val n = sems.size
-            val gap = 14.dp.toPx()
-            val bw = minOf((size.width - gap * (n - 1)) / n, 64.dp.toPx())
+            val slot = plotW / n
+            val bw = minOf(slot * 0.5f, 64.dp.toPx())
             fun y(v: Double) = size.height * (1f - ((v - lo) / (hi - lo)).toFloat().coerceIn(0f, 1f))
-            sems.forEachIndexed { i, sm ->
-                val x = i * (size.width / n) + (size.width / n - bw) / 2
-                drawPath(com.student.amizoneplus.ui.kit.squirclePath(androidx.compose.ui.geometry.Rect(x, y(sm.sgpa), x + bw, size.height), 12.dp.toPx()), P.onHero.copy(alpha = 0.85f))
+            // Gridlines with labels.
+            var g = lo
+            while (g <= hi + 1e-6) {
+                val gy = y(g)
+                drawLine(P.onHero.copy(alpha = 0.12f), androidx.compose.ui.geometry.Offset(axisW, gy), androidx.compose.ui.geometry.Offset(size.width, gy), 1.dp.toPx())
+                val m = measurer.measure(g.toInt().toString(), Type.caption.copy(color = P.onHero.copy(alpha = 0.55f)))
+                drawText(m, topLeft = androidx.compose.ui.geometry.Offset(0f, gy - m.size.height / 2f))
+                g += 1.0
             }
-            val line = androidx.compose.ui.graphics.Path()
             sems.forEachIndexed { i, sm ->
-                val x = i * (size.width / n) + size.width / n / 2
-                if (i == 0) line.moveTo(x, y(sm.cgpa)) else line.lineTo(x, y(sm.cgpa))
+                if (sm.sgpa <= 0) return@forEachIndexed
+                val x = axisW + i * slot + (slot - bw) / 2
+                drawPath(com.student.amizoneplus.ui.kit.squirclePath(
+                    androidx.compose.ui.geometry.Rect(x, y(sm.sgpa), x + bw, size.height), 10.dp.toPx(), 10.dp.toPx(), 0f, 0f), P.onHero.copy(alpha = 0.85f))
             }
-            drawPath(line, P.cream, style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
-            sems.forEachIndexed { i, sm -> drawCircle(P.cream, 5.dp.toPx(), androidx.compose.ui.geometry.Offset(i * (size.width / n) + size.width / n / 2, y(sm.cgpa))) }
+            val pts = cgpa.mapIndexedNotNull { i, v -> v?.let { androidx.compose.ui.geometry.Offset(axisW + i * slot + slot / 2, y(it)) } }
+            if (pts.size > 1) {
+                val line = androidx.compose.ui.graphics.Path().apply { moveTo(pts[0].x, pts[0].y); pts.drop(1).forEach { lineTo(it.x, it.y) } }
+                drawPath(line, P.cream, style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
+            }
+            pts.forEach {
+                drawCircle(P.onHero, 7.dp.toPx(), it)
+                drawCircle(P.cream, 5.dp.toPx(), it)
+            }
         }
-        Row(Modifier.padding(top = 8.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            sems.forEach { sm ->
+        Row(Modifier.padding(top = 10.dp, start = 30.dp).fillMaxWidth()) {
+            sems.forEachIndexed { i, sm ->
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    T("%.2f".format(sm.sgpa), Type.label, color = P.onHero, maxLines = 1)
-                    T(sm.semester.filter { it.isDigit() }.ifEmpty { sm.semester }.let { "Sem $it" }, Type.caption, color = P.onHero.copy(alpha = 0.6f), maxLines = 1)
+                    T(sm.semester.filter { it.isDigit() }.ifEmpty { sm.semester }.let { "Sem $it" }, Type.label, color = P.onHero, maxLines = 1)
+                    T("SGPA %.2f".format(sm.sgpa), Type.caption, color = P.onHero.copy(alpha = 0.75f), maxLines = 1)
+                    T(cgpa[i]?.let { "CGPA %.2f".format(it) } ?: "CGPA —", Type.caption, color = P.onHero.copy(alpha = 0.75f), maxLines = 1)
                 }
             }
         }
