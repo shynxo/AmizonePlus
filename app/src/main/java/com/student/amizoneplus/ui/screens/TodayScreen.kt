@@ -134,7 +134,43 @@ fun TodayScreen(
     var selDay by remember { mutableIntStateOf((Calendar.getInstance().get(Calendar.DAY_OF_WEEK) + 5) % 7) }
     var i = 0
 
-    PlainPage(s.refreshing, onRefresh, banner) {
+    val wide = com.student.amizoneplus.ui.shell.isWide()
+    val attendanceCard: @Composable () -> Unit = {
+            Column(Modifier.fillMaxWidth().perch().background(P.peri, SquircleShape(30.dp)).padding(20.dp).animateContentSize(tween(Motion.MORPH_MS, easing = Motion.emphasized))) {
+                Row(verticalAlignment = Alignment.Top) {
+                    Column(Modifier.weight(1f)) {
+                        T("ATTENDANCE", Type.display.copy(fontSize = 38f.sp(), lineHeight = 38f.sp()), color = P.onHero, maxLines = 1)
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            CountUp(overall, 1, "%", Type.num, P.onHero)
+                            T("  overall", Type.caption, color = P.onHero.copy(alpha = 0.7f), modifier = Modifier.padding(bottom = 8.dp))
+                        }
+                    }
+                    DropdownPill(range, { range = if (range == "4 weeks") "this week" else "4 weeks" }, P.periSoft, P.onHero)
+                }
+                Spacer(Modifier.height(18.dp))
+                DayCircles(week, selDay, { selDay = it }, todayIdx = todayIdx)
+                androidx.compose.animation.AnimatedContent(selDay, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(120)) }, label = "dayline") { d ->
+                    com.student.amizoneplus.ui.kit.dayLine(week[d], d == todayIdx)?.let {
+                        T(it, Type.caption, color = P.onHero.copy(alpha = 0.8f), modifier = Modifier.padding(top = 12.dp))
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(10.dp))
+                if (series.size >= 2) {
+                    val hl = series.indexOfLast { (Calendar.getInstance().apply { timeInMillis = it.first }.get(Calendar.DAY_OF_WEEK) + 5) % 7 == selDay }
+                    AreaChart(series.map { it.second }, Modifier.fillMaxWidth().height(140.dp), P.coral, hl.takeIf { it >= 0 })
+                } else {
+                    T("Your daily attendance chart appears once a few classes are marked.", Type.caption, color = P.onHero.copy(alpha = 0.75f),
+                        modifier = Modifier.padding(vertical = 12.dp))
+                }
+                FlowRow(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("Target $t%", Tone.Cream, P.sun)
+                    Chip("${low.size} at risk", Tone.Cream, if (low.isEmpty()) P.good else P.coral)
+                    Chip("Streak $streak", Tone.Cream, P.sky)
+                }
+            }
+        }
+    PlainPage(s.refreshing, onRefresh, banner, aside = if (wide) ({ Rise(1) { attendanceCard() } }) else null) {
         // Greeting row
         Rise(i++) {
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -208,42 +244,8 @@ fun TodayScreen(
             }
         }
 
-        // Periwinkle attendance card (reference "Venue Capacity")
-        Rise(i++) {
-            Column(Modifier.fillMaxWidth().perch().background(P.peri, SquircleShape(30.dp)).padding(20.dp).animateContentSize(tween(Motion.MORPH_MS, easing = Motion.emphasized))) {
-                Row(verticalAlignment = Alignment.Top) {
-                    Column(Modifier.weight(1f)) {
-                        T("ATTENDANCE", Type.display.copy(fontSize = 38f.sp(), lineHeight = 38f.sp()), color = P.onHero, maxLines = 1)
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            CountUp(overall, 1, "%", Type.num, P.onHero)
-                            T("  overall", Type.caption, color = P.onHero.copy(alpha = 0.7f), modifier = Modifier.padding(bottom = 8.dp))
-                        }
-                    }
-                    DropdownPill(range, { range = if (range == "4 weeks") "this week" else "4 weeks" }, P.periSoft, P.onHero)
-                }
-                Spacer(Modifier.height(18.dp))
-                DayCircles(week, selDay, { selDay = it }, todayIdx = todayIdx)
-                androidx.compose.animation.AnimatedContent(selDay, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(120)) }, label = "dayline") { d ->
-                    com.student.amizoneplus.ui.kit.dayLine(week[d], d == todayIdx)?.let {
-                        T(it, Type.caption, color = P.onHero.copy(alpha = 0.8f), modifier = Modifier.padding(top = 12.dp))
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                Spacer(Modifier.height(10.dp))
-                if (series.size >= 2) {
-                    val hl = series.indexOfLast { (Calendar.getInstance().apply { timeInMillis = it.first }.get(Calendar.DAY_OF_WEEK) + 5) % 7 == selDay }
-                    AreaChart(series.map { it.second }, Modifier.fillMaxWidth().height(140.dp), P.coral, hl.takeIf { it >= 0 })
-                } else {
-                    T("Your daily attendance chart appears once a few classes are marked.", Type.caption, color = P.onHero.copy(alpha = 0.75f),
-                        modifier = Modifier.padding(vertical = 12.dp))
-                }
-                FlowRow(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip("Target $t%", Tone.Cream, P.sun)
-                    Chip("${low.size} at risk", Tone.Cream, if (low.isEmpty()) P.good else P.coral)
-                    Chip("Streak $streak", Tone.Cream, P.sky)
-                }
-            }
-        }
+        // Periwinkle attendance card (reference "Venue Capacity"); on tablets it has its own column.
+        if (!wide) Rise(i++) { attendanceCard() }
 
         Rise(i++) {
             PairCards(

@@ -1,5 +1,7 @@
 package com.student.amizoneplus.ui.screens
 
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -248,8 +250,17 @@ fun QuickMenuOverlay(
                 })
 
             val listTop = with(density) { btn.bottom.toDp() } + 18.dp
+            // Tablets: the list keeps a phone-ish width, right-aligned under the button.
+            val wide = com.student.amizoneplus.ui.shell.isWide()
             Column(
-                Modifier.fillMaxWidth()
+                Modifier.then(
+                    if (wide) {
+                        // Tablets: a phone-width list whose right edge lines up with the button above it.
+                        val listW = 560.dp
+                        val btnRight = with(density) { btn.right.toDp() }
+                        Modifier.padding(start = (btnRight + L.page - listW).coerceAtLeast(0.dp)).width(listW)
+                    } else Modifier.fillMaxWidth(),
+                )
                     .padding(top = listTop)
                     .heightIn(max = with(density) { screen.height.toDp() } - listTop)
                     .verticalScroll(scroll)

@@ -239,8 +239,11 @@ private fun SubjectBars(
 ) {
     val animate = remember { !AttendanceIntro.played }
     LaunchedEffect(Unit) { AttendanceIntro.played = true }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        courses.chunked(2).forEachIndexed { row, pair ->
+    // Two columns on phones; more on wide sheets (one per ~180dp).
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+    val cols = (maxWidth / 180.dp).toInt().coerceIn(2, 4)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        courses.chunked(cols).forEachIndexed { row, pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 pair.forEachIndexed { col, c ->
                     val m = with(shared) {
@@ -249,11 +252,12 @@ private fun SubjectBars(
                                 boundsTransform = MorphBounds, clipInOverlayDuringTransition = OverlayClip(SquircleShape(24.dp)))
                             .blurMorph(anim)
                     }
-                    AttendanceTile(c, threshold, row * 2 + col, animate, false, m, shared, anim) { onOpen(c.code) }
+                    AttendanceTile(c, threshold, row * cols + col, animate, false, m, shared, anim) { onOpen(c.code) }
                 }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                repeat(cols - pair.size) { Spacer(Modifier.weight(1f)) }
             }
         }
+    }
     }
 }
 

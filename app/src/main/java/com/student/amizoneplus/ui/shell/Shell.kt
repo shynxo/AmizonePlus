@@ -1,5 +1,6 @@
 package com.student.amizoneplus.ui.shell
 
+import androidx.compose.foundation.layout.fillMaxHeight
 import com.student.amizoneplus.ui.kit.SquircleShape
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -89,6 +90,10 @@ import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 
 enum class Route { Today, Schedule, Subjects, Lms, More }
+
+/** Tablet / landscape layouts kick in from 840dp wide (Material's "expanded" width). */
+@Composable
+fun isWide(): Boolean = LocalConfiguration.current.screenWidthDp >= 840
 
 /** The pull-down quick menu, reachable from every screen. */
 class MenuController(
@@ -254,6 +259,31 @@ fun HeroPage(
     var heroH by remember { mutableFloatStateOf(0f) }
     val overlap = 28.dp
 
+    if (sheet && isWide()) {
+        // Tablet: the colour hero is a pane on the left, the sheet a pane on the right;
+        // each scrolls on its own.
+        Row(Modifier.fillMaxSize().background(heroColor)) {
+            Column(
+                Modifier.weight(0.42f).fillMaxHeight().verticalScroll(rememberScrollState())
+                    .padding(top = statusTop + 8.dp, start = L.page + 8.dp, end = L.page, bottom = navClearance),
+                content = hero,
+            )
+            StretchRefresh(refreshing, onRefresh, Modifier.weight(0.58f).fillMaxHeight()) {
+                Column(
+                    Modifier.fillMaxSize()
+                        .padding(top = statusTop + 8.dp)
+                        .background(P.sheet, SquircleShape(topStart = L.sheetRadius, bottomStart = L.sheetRadius))
+                        .verticalScroll(scroll)
+                        .padding(start = L.page + 4.dp, end = L.page + 8.dp, top = 22.dp, bottom = navClearance),
+                    verticalArrangement = Arrangement.spacedBy(L.block),
+                ) {
+                    banner?.invoke()
+                    content()
+                }
+            }
+        }
+        return
+    }
     if (!sheet) {
         Box(Modifier.fillMaxSize().background(heroColor)) {
             StretchRefresh(refreshing, onRefresh, Modifier.fillMaxSize()) {
@@ -320,10 +350,28 @@ fun PlainPage(
     refreshing: Boolean,
     onRefresh: () -> Unit,
     banner: (@Composable () -> Unit)? = null,
+    /** On wide screens, a second column beside the content (phones never get it). */
+    aside: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val haptics = LocalHaptics.current
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    if (aside != null && isWide()) {
+        StretchRefresh(refreshing, onRefresh, Modifier.fillMaxSize().background(P.bg)) {
+            Column(
+                Modifier.fillMaxSize().background(P.bg).verticalScroll(rememberScrollState())
+                    .padding(top = statusTop + 10.dp, start = L.page + 8.dp, end = L.page + 8.dp, bottom = navClearance),
+                verticalArrangement = Arrangement.spacedBy(L.block),
+            ) {
+                banner?.invoke()
+                Row(horizontalArrangement = Arrangement.spacedBy(L.block + 8.dp), verticalAlignment = Alignment.Top) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(L.block), content = content)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(L.block), content = aside)
+                }
+            }
+        }
+        return
+    }
     StretchRefresh(refreshing, onRefresh, Modifier.fillMaxSize().background(P.bg)) {
         Column(
             // Opaque page colour: when pulled, its top rounds off like the hero pages.
