@@ -229,7 +229,7 @@ fun HumanCheckBanner(onSignIn: () -> Unit) {
 /* ───────────── Pages ───────────── */
 
 private val navClearance: Dp @Composable get() =
-    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + L.nav + 36.dp
+    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (isWide()) 28.dp else L.nav + 36.dp
 
 /**
  * Hero + sheet (reference "Operational Timing" / "Workers"): a colour hero at the
@@ -416,6 +416,7 @@ fun BottomNav(
     /** A bar shown just above the nav (e.g. the attendance target on Subjects), outside the blur. */
     accessory: (@Composable () -> Unit)? = null,
 ) {
+    if (isWide()) { NavRail(route, onChange, onBack); return }
     val haptics = LocalHaptics.current
     val pets = com.student.amizoneplus.ui.pets.LocalPetWorld.current
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -560,3 +561,85 @@ fun StatusBlur(hazeState: HazeState, blurAlpha: () -> Float = { 1f }) {
 /** Kept so the old root compiles until it's replaced. */
 @Composable
 fun PillNav(route: Route, onChange: (Route) -> Unit, hazeState: HazeState, modifier: Modifier = Modifier) = BottomNav(route, onChange, hazeState, modifier)
+
+/** Width the tablet nav rail takes from the left edge (0 on phones). */
+@Composable
+fun railInset(): Dp = if (isWide()) RAIL_W + 28.dp else 0.dp
+private val RAIL_W = 68.dp
+
+/**
+ * Tablets: the nav as a vertical pill on the left edge, centred on the screen height (where
+ * your thumb rests holding a tablet in landscape). Same tabs, sliding tile and drag-to-switch
+ * as the phone pill; on About it shrinks to a round back button.
+ */
+@Composable
+private fun NavRail(route: Route, onChange: (Route) -> Unit, onBack: (() -> Unit)?) {
+    val haptics = LocalHaptics.current
+    val pets = com.student.amizoneplus.ui.pets.LocalPetWorld.current
+    val pad = 6.dp
+    val slot = 64.dp
+    val railH = slot * TABS.size + pad * 2
+    val isBack = TABS.none { it.first == route }
+    val idx = TABS.indexOfFirst { it.first == route }.coerceAtLeast(0)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val slotPx = with(density) { slot.toPx() }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val tile = remember { androidx.compose.animation.core.Animatable(slotPx * idx) }
+    var dragging by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var dragY by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    LaunchedEffect(idx, isBack) { if (!dragging && !isBack) tile.animateTo(slotPx * idx, androidx.compose.animation.core.spring(0.78f, 420f)) }
+    val idxNow by androidx.compose.runtime.rememberUpdatedState(idx)
+    val onChangeNow by androidx.compose.runtime.rememberUpdatedState(onChange)
+    val shown = if (dragging) (dragY / slotPx).roundToInt().coerceIn(0, TABS.lastIndex) else idx
+    val h by androidx.compose.animation.core.animateDpAsState(
+        if (isBack) RAIL_W else railH, androidx.compose.animation.core.spring(dampingRatio = 0.68f, stiffness = 420f), label = "railShape",
+    )
+    val tabsAlpha by androidx.compose.animation.core.animateFloatAsState(if (isBack) 0f else 1f, tween(if (isBack) 110 else 220), label = "railTabs")
+    val backAlpha by androidx.compose.animation.core.animateFloatAsState(
+        if (isBack) 1f else 0f, tween(if (isBack) 220 else 110, delayMillis = if (isBack) 90 else 0), label = "railBack",
+    )
+    LaunchedEffect(Unit) { pets?.navTop = 0f } // pets walk along the bottom of the screen on tablets
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+        Box(
+            Modifier.padding(start = 16.dp).size(RAIL_W, h)
+                .then(
+                    if (isBack) Modifier.press({ onBack?.invoke() }, Feel.Select, 0.9f)
+                    else Modifier.pointerInput(slotPx) {
+                        detectVerticalDragGestures(
+                            onDragStart = { dragging = true; dragY = slotPx * idxNow; haptics.press() },
+                            onDragEnd = { dragging = false; scope.launch { tile.snapTo(dragY); tile.animateTo(slotPx * idxNow, androidx.compose.animation.core.spring(0.6f, 380f)) } },
+                            onDragCancel = { dragging = false; scope.launch { tile.animateTo(slotPx * idxNow) } },
+                        ) { ch, dy ->
+                            ch.consume()
+                            dragY = (dragY + dy).coerceIn(0f, slotPx * TABS.lastIndex)
+                            val t = (dragY / slotPx).roundToInt().coerceIn(0, TABS.lastIndex)
+                            if (t != idxNow) { haptics.tick(); onChangeNow(TABS[t].first) }
+                        }
+                    },
+                )
+                .background(P.nav.copy(alpha = 0.94f), androidx.compose.foundation.shape.RoundedCornerShape(50)).padding(pad),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (tabsAlpha > 0.01f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = tabsAlpha }) {
+                Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(0, ((if (dragging) dragY else tile.value) + 3.dp.toPx()).roundToInt()) }
+                    .size(RAIL_W - pad * 2, slot - 6.dp).background(P.sky, androidx.compose.foundation.shape.RoundedCornerShape(50)))
+                Column(Modifier.fillMaxSize()) {
+                    TABS.forEachIndexed { i, (r, icon) ->
+                        val tint by animateColorAsState(if (i == shown) P.onHero else Color(0xFFDCDCE0), label = "railtint")
+                        Box(
+                            Modifier.height(slot).fillMaxWidth()
+                                .onGloballyPositioned { c -> pets?.navTabs?.set(r, c.boundsInWindow()) }
+                                .press({ if (r != route) { haptics.select(); onChange(r) } }, Feel.None, 0.9f),
+                            contentAlignment = Alignment.Center,
+                        ) { NavIcon(icon, tint) }
+                    }
+                }
+            }
+            if (backAlpha > 0.01f) Box(
+                Modifier.fillMaxSize().graphicsLayer { alpha = backAlpha; val s = 0.7f + 0.3f * backAlpha; scaleX = s; scaleY = s }
+                    .background(P.sky, androidx.compose.foundation.shape.RoundedCornerShape(50)),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = P.onHero, modifier = Modifier.size(22.dp)) }
+        }
+    }
+}

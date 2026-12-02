@@ -1,5 +1,6 @@
 package com.student.amizoneplus.ui.screens
 
+import androidx.compose.ui.graphics.Color
 import com.student.amizoneplus.ui.kit.SquircleShape
 import android.content.Intent
 import android.net.Uri
@@ -197,28 +198,60 @@ fun LmsScreen(vm: AppViewModel, s: UiState, focusCode: String?, onFocusHandled: 
         }
     }
 
+    val wide = com.student.amizoneplus.ui.shell.isWide()
     AnimatedContent(
-        course,
+        if (wide) null else course,
         transitionSpec = {
             (fadeIn(tween(300, easing = Motion.emphasized)) + slideInHorizontally(tween(420, easing = Motion.emphasized)) { if (targetState != null) it / 8 else -it / 8 }) togetherWith fadeOut(tween(120))
         },
         label = "lms",
-    ) { current ->
+    ) { shownCourse ->
+        // Tablets: the course list stays on the left and the open course fills the right.
+        val current = if (wide) course else shownCourse
         HeroPage(
             heroColor = P.sky,
             refreshing = loading,
             onRefresh = { scope.launch { if (current != null) openCourse(current, true) else loadCourses(true) } },
             hero = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (current != null) com.student.amizoneplus.ui.kit.CircleButton(Icons.AutoMirrored.Outlined.ArrowBack, { course = null; content = null }, 48.dp)
-                    T(if (current != null) "COURSE" else "LMS", Type.display, color = P.onHero, modifier = Modifier.weight(1f))
-                    if (current == null && sems.size > 1) com.student.amizoneplus.ui.kit.DropdownPill(
+                    if (current != null && !wide) com.student.amizoneplus.ui.kit.CircleButton(Icons.AutoMirrored.Outlined.ArrowBack, { course = null; content = null }, 48.dp)
+                    T(if (current != null && !wide) "COURSE" else "LMS", Type.display, color = P.onHero, modifier = Modifier.weight(1f))
+                    if ((current == null || wide) && sems.size > 1) com.student.amizoneplus.ui.kit.DropdownPill(
                         sems.getOrNull(semIdx)?.label?.substringBefore(" ")?.ifEmpty { null } ?: (sems.getOrNull(semIdx)?.label ?: "semester"),
                         { semIdx = (semIdx + 1) % sems.size },
                     )
                     com.student.amizoneplus.ui.shell.MenuButton()
                 }
-                if (current != null) {
+                if (wide) {
+                    T("Slides, notes and assignments from Amizone LMS. Pick a course to open it on the right.", Type.body, color = P.onHero.copy(alpha = 0.75f),
+                        modifier = Modifier.padding(top = 14.dp))
+                    Row(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        StatTile("${courses?.size ?: 0}", "courses", P.onHero.copy(alpha = 0.08f))
+                        StatTile("${s.data?.notices?.size ?: 0}", "documents", P.onHero.copy(alpha = 0.08f))
+                    }
+                    com.student.amizoneplus.ui.kit.Caps("COURSES", P.onHero.copy(alpha = 0.7f), Modifier.padding(top = 22.dp, bottom = 8.dp))
+                    val list = courses
+                    if (list == null) T("Loading courses…", Type.body, color = P.onHero.copy(alpha = 0.6f))
+                    else if (list.isEmpty()) T("No LMS courses for this semester.", Type.body, color = P.onHero.copy(alpha = 0.6f))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        list?.forEachIndexed { i, c ->
+                            val on = course?.id == c.id
+                            Row(
+                                Modifier.fillMaxWidth().press({ if (on) { course = null; content = null } else scope.launch { openCourse(c, false) } }, Feel.Select, 0.98f)
+                                    .background(if (on) P.onHero else P.onHero.copy(alpha = 0.08f), SquircleShape(20.dp))
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                com.student.amizoneplus.ui.kit.Avatar(c.code.ifEmpty { c.fullname }, listOf(P.sky, P.sage, P.sun, P.lilac)[i % 4], 40.dp)
+                                Column(Modifier.weight(1f)) {
+                                    T(subjectName(c), Type.label, color = if (on) Color.White else P.onHero, maxLines = 1)
+                                    T(c.code.ifEmpty { c.shortname }, Type.caption, color = (if (on) Color.White else P.onHero).copy(alpha = 0.6f), maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                    com.student.amizoneplus.ui.kit.Graffiti("READ IT", "notes > naps", P.onHero, Modifier.padding(top = 24.dp))
+                } else if (current != null) {
                     T(subjectName(current).uppercase(), Type.display, color = P.onHero, maxLines = 3, modifier = Modifier.padding(top = 16.dp))
                     Box(Modifier.padding(top = 10.dp)) { Chip(current.code.ifEmpty { current.shortname }, Tone.Cream) }
                 } else {
@@ -232,6 +265,10 @@ fun LmsScreen(vm: AppViewModel, s: UiState, focusCode: String?, onFocusHandled: 
             },
         ) {
             error?.let { Box(Modifier.fillMaxWidth().background(P.badSoft, SquircleShape(22.dp)).padding(16.dp)) { T(it, Type.caption) } }
+            if (wide && current != null) {
+                T(subjectName(current).uppercase(), Type.display, maxLines = 2)
+                Box(Modifier.padding(bottom = 6.dp)) { Chip(current.code.ifEmpty { current.shortname }, Tone.Sky) }
+            }
             if (current != null) {
                 val c = content
                 if (c == null) Spinner()
@@ -254,8 +291,8 @@ fun LmsScreen(vm: AppViewModel, s: UiState, focusCode: String?, onFocusHandled: 
                     }
                 }
             } else {
-                val list = courses
-                if (list == null) Spinner() else if (list.isEmpty()) Empty("No LMS courses for this semester.")
+                val list = if (wide) emptyList() else courses
+                if (!wide) { if (list == null) Spinner() else if (list.isEmpty()) Empty("No LMS courses for this semester.") }
                 list?.forEachIndexed { i, c ->
                     Rise(i) {
                         com.student.amizoneplus.ui.kit.Card(onClick = { scope.launch { openCourse(c, false) } }) {

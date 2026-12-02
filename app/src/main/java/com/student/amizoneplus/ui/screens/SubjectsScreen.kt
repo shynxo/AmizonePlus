@@ -179,6 +179,8 @@ private fun SubjectList(
             com.student.amizoneplus.ui.kit.Caps("YOUR TARGET", P.onHero.copy(alpha = 0.7f), Modifier.padding(top = 18.dp, bottom = 8.dp))
             com.student.amizoneplus.ui.kit.TargetPicker(t, { v -> updateSettings { it.copy(threshold = v) } },
                 bg = P.coralSoft, fg = P.onHero, activeBg = P.onHero, activeFg = Color.White)
+            // Tablets: the semester at a glance fills the coral pane.
+            if (com.student.amizoneplus.ui.shell.isWide() && held.isNotEmpty()) SemesterOverview(held, t)
         },
     ) {
         // The sheet over the coral: every subject as a tile. Tap one and it grows to fill the
@@ -241,7 +243,9 @@ private fun SubjectBars(
     LaunchedEffect(Unit) { AttendanceIntro.played = true }
     // Two columns on phones; more on wide sheets (one per ~180dp).
     androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
-    val cols = (maxWidth / 180.dp).toInt().coerceIn(2, 4)
+    // Wide sheets get roomier tiles with more detail rather than just more of them.
+    val rich = com.student.amizoneplus.ui.shell.isWide()
+    val cols = if (rich) (maxWidth / 230.dp).toInt().coerceIn(2, 3) else (maxWidth / 180.dp).toInt().coerceIn(2, 4)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         courses.chunked(cols).forEachIndexed { row, pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -252,7 +256,7 @@ private fun SubjectBars(
                                 boundsTransform = MorphBounds, clipInOverlayDuringTransition = OverlayClip(SquircleShape(24.dp)))
                             .blurMorph(anim)
                     }
-                    AttendanceTile(c, threshold, row * cols + col, animate, false, m, shared, anim) { onOpen(c.code) }
+                    AttendanceTile(c, threshold, row * cols + col, animate, false, m, shared, anim, rich) { onOpen(c.code) }
                 }
                 repeat(cols - pair.size) { Spacer(Modifier.weight(1f)) }
             }
@@ -285,7 +289,7 @@ private fun Modifier.blurMorph(anim: AnimatedVisibilityScope): Modifier {
 @OptIn(ExperimentalSharedTransitionApi::class)
 private fun AttendanceTile(
     c: Course, threshold: Int, index: Int, animate: Boolean, selected: Boolean, modifier: Modifier,
-    shared: SharedTransitionScope, anim: AnimatedVisibilityScope, onTap: () -> Unit,
+    shared: SharedTransitionScope, anim: AnimatedVisibilityScope, rich: Boolean = false, onTap: () -> Unit,
 ) {
     val none = c.held == 0
     val pct = if (none) 0f else percent(c.attended, c.held).toFloat()
@@ -328,6 +332,7 @@ private fun AttendanceTile(
             T(name, Type.label, color = ink, maxLines = 1, modifier = Modifier.weight(1f).sharedName(c.code, shared, anim))
             Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, tint = ink.copy(alpha = 0.5f), modifier = Modifier.size(16.dp))
         }
+        if (rich) T(c.name, Type.caption, color = ink.copy(alpha = 0.55f), maxLines = 1, modifier = Modifier.padding(bottom = 4.dp))
         Row(Modifier.padding(top = 4.dp).sharedBar(c.code, shared, anim), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.weight(1f).height(8.dp + 17.dp * hold)
@@ -369,7 +374,7 @@ private fun AttendanceTile(
                 modifier = Modifier.padding(start = 6.dp).width(50.dp))
         }
         // The note gives its row to the thickened bar while you're playing with it.
-        T(note, Type.caption, color = ink.copy(alpha = 0.72f), maxLines = 1, modifier = Modifier
+        T(if (rich && !none) "${c.attended}/${c.held} attended · $note" else note, Type.caption, color = ink.copy(alpha = 0.72f), maxLines = 1, modifier = Modifier
             .layout { m, cons ->
                 val pl = m.measure(cons)
                 layout(pl.width, (pl.height * (1f - hold)).roundToInt().coerceAtLeast(0)) { pl.place(0, 0) }
@@ -600,5 +605,43 @@ private fun Stepper(value: Double, onChange: (Double) -> Unit) {
         btn(Icons.Outlined.Remove, (value - step).coerceAtLeast(0.5), value <= 0.5)
         T(if (value > 0) fmt(value) else "–", Type.numSm, modifier = Modifier.widthIn(min = 26.dp))
         btn(Icons.Outlined.Add, (value + (if (value < 1.0) 0.5 else 1.0)).coerceAtMost(16.0), value >= 16)
+    }
+}
+
+/**
+ * Tablets: under the target picker, the semester at a glance: totals across all subjects,
+ * and every subject ranked from closest-to-the-line to safest.
+ */
+@Composable
+private fun SemesterOverview(held: List<Course>, t: Int) {
+    val attended = held.sumOf { it.attended }
+    val total = held.sumOf { it.held }
+    val skips = held.sumOf { com.student.amizoneplus.logic.canSkip(it.attended, it.held, t) }
+    val ranked = held.sortedBy { percent(it.attended, it.held) }
+    com.student.amizoneplus.ui.kit.Caps("THIS SEMESTER", P.onHero.copy(alpha = 0.7f), Modifier.padding(top = 22.dp, bottom = 8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        StatTile("$attended", "of $total classes attended", P.coralSoft)
+        StatTile("$skips", "skips left across subjects", P.coralSoft)
+    }
+    com.student.amizoneplus.ui.kit.Caps("CLOSEST TO THE LINE", P.onHero.copy(alpha = 0.7f), Modifier.padding(top = 22.dp, bottom = 8.dp))
+    Column(
+        Modifier.fillMaxWidth().background(P.coralSoft, SquircleShape(24.dp)).padding(horizontal = 18.dp, vertical = 8.dp),
+    ) {
+        ranked.forEachIndexed { i, c ->
+            val p = percent(c.attended, c.held).toFloat()
+            if (i > 0) androidx.compose.material3.HorizontalDivider(color = P.onHero.copy(alpha = 0.1f), thickness = 0.5.dp)
+            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                T("${i + 1}", Type.caption, color = P.onHero.copy(alpha = 0.5f), modifier = Modifier.width(22.dp))
+                T(com.student.amizoneplus.logic.shortCourseName(c.name, 14).replace("OOPS", "OOPs"), Type.label, color = P.onHero, maxLines = 1, modifier = Modifier.weight(1f))
+                Box(Modifier.padding(horizontal = 12.dp).width(120.dp).height(6.dp).drawBehind {
+                    drawPath(com.student.amizoneplus.ui.kit.squirclePillPath(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height)), P.onHero.copy(alpha = 0.12f))
+                    val w = size.width * p / 100f
+                    drawPath(com.student.amizoneplus.ui.kit.squirclePillPath(androidx.compose.ui.geometry.Rect(0f, 0f, w.coerceAtLeast(size.height), size.height)), P.onHero)
+                    val tx = size.width * t / 100f
+                    drawLine(P.onHero.copy(alpha = 0.5f), Offset(tx, -3.dp.toPx()), Offset(tx, size.height + 3.dp.toPx()), 2.dp.toPx(), StrokeCap.Round)
+                })
+                T("${p.roundToInt()}%", Type.label, color = P.onHero, align = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.width(44.dp))
+            }
+        }
     }
 }

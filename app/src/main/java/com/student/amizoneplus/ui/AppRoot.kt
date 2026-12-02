@@ -220,7 +220,7 @@ private fun Main(vm: AppViewModel, s: UiState) {
                 val swipe = remember { Animatable(0f) }
                 val routeNow by androidx.compose.runtime.rememberUpdatedState(route)
                 val swipeEnabled = !menuMounted && web == null && !gallery && !aboutShown
-                Box(Modifier.fillMaxSize()
+                Box(Modifier.fillMaxSize().padding(start = com.student.amizoneplus.ui.shell.railInset())
                     .pointerInput(swipeEnabled) {
                         if (!swipeEnabled) return@pointerInput
                         var total = 0f

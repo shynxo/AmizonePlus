@@ -1,5 +1,6 @@
 package com.student.amizoneplus.ui.screens
 
+import androidx.compose.ui.draw.drawBehind
 import com.student.amizoneplus.ui.kit.SquircleShape
 import androidx.compose.animation.animateContentSize
 import androidx.compose.material3.HorizontalDivider
@@ -170,7 +171,10 @@ fun TodayScreen(
                 }
             }
         }
-    PlainPage(s.refreshing, onRefresh, banner, aside = if (wide) ({ Rise(1) { attendanceCard() } }) else null) {
+    PlainPage(s.refreshing, onRefresh, banner, aside = if (wide) ({
+        Rise(1) { attendanceCard() }
+        Rise(2) { UpcomingExamsCard(data?.exams?.exams.orEmpty(), now) { go(Route.Schedule) } }
+    }) else null) {
         // Greeting row
         Rise(i++) {
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -268,6 +272,9 @@ fun TodayScreen(
             )
         }
 
+        // Tablets: every subject at a glance, right on Home.
+        if (wide && att.isNotEmpty()) Rise(i++) { SubjectsGlanceCard(data?.courses.orEmpty(), t) { go(Route.Subjects) } }
+
         if (low.isNotEmpty()) Rise(i++) { SectionLabel("NEEDS ATTENTION") }
         low.forEach { a ->
             Rise(i++) {
@@ -279,6 +286,7 @@ fun TodayScreen(
 
         if (today.isNotEmpty()) Rise(i++) { SectionLabel("TODAY") }
         today.forEach { c -> Rise(i++) { ClassRow(c) } }
+        if (wide) Rise(i++) { com.student.amizoneplus.ui.kit.Graffiti("STAY PRESENT", "amizone+", P.text, Modifier.padding(top = 8.dp)) }
         Rise(i++) {
             val line = remember { com.student.amizoneplus.ui.kit.Quips.footer() }
             T(line, Type.caption, faint = true, align = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
@@ -397,3 +405,59 @@ private fun AccountLine(icon: androidx.compose.ui.graphics.vector.ImageVector, l
     }
 }
 
+/** Tablets: the next few exams, each with how far away it is. */
+@Composable
+private fun UpcomingExamsCard(exams: List<com.student.amizoneplus.data.ScheduledExam>, now: Long, onOpen: () -> Unit) {
+    val next = exams.filter { (it.timeMs ?: 0) + com.student.amizoneplus.logic.EXAM_LENGTH_MS > now }.sortedBy { it.timeMs ?: Long.MAX_VALUE }.take(5)
+    Card(onClick = onOpen) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            T("UPCOMING EXAMS", Type.title, modifier = Modifier.weight(1f))
+            T("${next.size}", Type.caption, sub = true)
+        }
+        if (next.isEmpty()) T("No exams scheduled.", Type.body, sub = true, modifier = Modifier.padding(top = 10.dp))
+        next.forEachIndexed { i, e ->
+            if (i > 0) androidx.compose.material3.HorizontalDivider(color = P.line, thickness = 0.5.dp)
+            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    T(com.student.amizoneplus.logic.shortCourseName(e.name).replace("OOPS", "OOPs"), Type.label, maxLines = 1)
+                    T(e.name, Type.caption, sub = true, maxLines = 1)
+                }
+                T(e.timeMs?.let { com.student.amizoneplus.logic.examWhen(it, now) } ?: "date tba", Type.caption,
+                    color = P.sun, modifier = Modifier.padding(start = 12.dp))
+            }
+        }
+    }
+}
+
+/** Tablets: every subject's attendance as a compact two-column list. */
+@Composable
+private fun SubjectsGlanceCard(courses: List<com.student.amizoneplus.data.Course>, t: Int, onOpen: () -> Unit) {
+    val list = courses.filter { it.held > 0 }.sortedBy { percent(it.attended, it.held) }
+    Card(onClick = onOpen) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            T("SUBJECTS", Type.title, modifier = Modifier.weight(1f))
+            T("lowest first", Type.caption, sub = true)
+        }
+        Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            list.chunked(2).forEach { pair ->
+                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    pair.forEach { c ->
+                        val p = percent(c.attended, c.held).toFloat()
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                T(com.student.amizoneplus.logic.shortCourseName(c.name, 12).replace("OOPS", "OOPs"), Type.label, maxLines = 1, modifier = Modifier.weight(1f))
+                                T("${p.toInt()}%", Type.label, color = if (p < t) P.bad else P.text)
+                            }
+                            Box(Modifier.padding(top = 6.dp).fillMaxWidth().height(6.dp).drawBehind {
+                                drawPath(com.student.amizoneplus.ui.kit.squirclePillPath(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height)), P.cardRaised)
+                                val w = size.width * p / 100f
+                                drawPath(com.student.amizoneplus.ui.kit.squirclePillPath(androidx.compose.ui.geometry.Rect(0f, 0f, w.coerceAtLeast(size.height), size.height)), if (p < t) P.bad else P.coral)
+                            })
+                        }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}

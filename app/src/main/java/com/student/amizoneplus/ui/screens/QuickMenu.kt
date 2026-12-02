@@ -252,15 +252,14 @@ fun QuickMenuOverlay(
             val listTop = with(density) { btn.bottom.toDp() } + 18.dp
             // Tablets: the list keeps a phone-ish width, right-aligned under the button.
             val wide = com.student.amizoneplus.ui.shell.isWide()
-            Column(
-                Modifier.then(
-                    if (wide) {
-                        // Tablets: a phone-width list whose right edge lines up with the button above it.
-                        val listW = 560.dp
-                        val btnRight = with(density) { btn.right.toDp() }
-                        Modifier.padding(start = (btnRight + L.page - listW).coerceAtLeast(0.dp)).width(listW)
-                    } else Modifier.fillMaxWidth(),
-                )
+            if (wide) WideMenu(
+                Modifier.padding(top = listTop, start = com.student.amizoneplus.ui.shell.railInset())
+                    .heightIn(max = with(density) { screen.height.toDp() } - listTop)
+                    .onGloballyPositioned { listBottom = it.boundsInWindow().bottom },
+                appear = { i -> rowIn[i].value },
+                openPage = openPage,
+            ) else Column(
+                Modifier.fillMaxWidth()
                     .padding(top = listTop)
                     .heightIn(max = with(density) { screen.height.toDp() } - listTop)
                     .verticalScroll(scroll)
@@ -395,6 +394,50 @@ private fun MenuRow(
                             T(it.label, Type.body, modifier = Modifier.weight(1f))
                             Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, tint = P.faint, modifier = Modifier.size(16.dp))
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Tablets: the whole Amizone menu at once, one column per section, every page a tap away
+ * (no opening sections one by one). Columns drop in one after another.
+ */
+@Composable
+private fun WideMenu(modifier: Modifier, appear: (Int) -> Float, openPage: (String, String) -> Unit) {
+    Row(
+        modifier.fillMaxWidth()
+            .clickable(remember { MutableInteractionSource() }, indication = null) {}
+            .padding(end = L.page),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        MENU_GROUPS.forEachIndexed { i, g ->
+            Column(
+                Modifier.weight(1f)
+                    .graphicsLayer {
+                        val a = appear(i)
+                        alpha = a.coerceIn(0f, 1f)
+                        translationY = -18.dp.toPx() * (1f - a)
+                    }
+                    .background(P.card, com.student.amizoneplus.ui.kit.SquircleShape(26.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 14.dp),
+            ) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(g.icon, null, tint = P.lav, modifier = Modifier.size(20.dp))
+                    T(g.title, Type.label, maxLines = 2, modifier = Modifier.padding(start = 10.dp))
+                }
+                HorizontalDivider(color = P.line, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                g.items.forEach { it ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).press({ openPage(it.path, it.label) }, Feel.Tap, 0.97f)
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(it.icon, null, tint = P.sub, modifier = Modifier.size(18.dp))
+                        T(it.label, Type.body, maxLines = 2, modifier = Modifier.weight(1f))
                     }
                 }
             }
