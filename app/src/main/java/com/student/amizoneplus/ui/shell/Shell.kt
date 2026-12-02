@@ -1,5 +1,6 @@
 package com.student.amizoneplus.ui.shell
 
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -276,6 +277,8 @@ fun HeroPage(
                     Modifier.fillMaxSize()
                         .padding(top = statusTop + 8.dp)
                         .background(P.sheet, SquircleShape(topStart = L.sheetRadius, bottomStart = L.sheetRadius))
+                        // Content scrolls away inside the pane's rounded edge, never past it.
+                        .clip(SquircleShape(topStart = L.sheetRadius, bottomStart = L.sheetRadius))
                         .verticalScroll(scroll)
                         .padding(start = L.page + 4.dp, end = L.page + 8.dp + railEndInset(), top = 22.dp, bottom = navClearance),
                     verticalArrangement = Arrangement.spacedBy(L.block),

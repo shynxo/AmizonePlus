@@ -250,8 +250,7 @@ fun LmsScreen(vm: AppViewModel, s: UiState, focusCode: String?, onFocusHandled: 
                             }
                         }
                     }
-                    com.student.amizoneplus.ui.kit.Graffiti("READ IT", "notes > naps", P.onHero, Modifier.padding(top = 24.dp), height = 380.dp,
-                        second = "maybe later", tags = listOf("ppt gang", "last bench"))
+                    com.student.amizoneplus.ui.kit.StickerWall(listOf("NOTES PLS", "VIVA WHAT VIVA", "WIFI DOWN", "CGPA COPE", "EXAM TMRW"), P.sun, Modifier.padding(top = 24.dp), height = 420.dp)
                 } else if (current != null) {
                     T(subjectName(current).uppercase(), Type.display, color = P.onHero, maxLines = 3, modifier = Modifier.padding(top = 16.dp))
                     Box(Modifier.padding(top = 10.dp)) { Chip(current.code.ifEmpty { current.shortname }, Tone.Cream) }

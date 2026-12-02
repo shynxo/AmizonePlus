@@ -135,6 +135,38 @@ fun MoreScreen(
     val latest = sems.lastOrNull()
     val st = s.settings
 
+    val wide = com.student.amizoneplus.ui.shell.isWide()
+    val shortcuts: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
+        SettingRow(Icons.Outlined.MilitaryTech, "Badges", onClick = onBadges)
+        SettingRow(Icons.Outlined.School, "Results by subject", onClick = { results = true })
+        SettingRow(Icons.Outlined.Language, "Open Amizone website", onClick = { openWeb(com.student.amizoneplus.data.AmizoneClient.BASE + "/Home", "Amizone") })
+    }
+    val feel: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
+        Caps("Feel", P.onInkFaint, Modifier.padding(bottom = 4.dp))
+        SettingRow(Icons.Outlined.Vibration, "Haptic feedback", right = { Toggle(st.haptics) { v -> updateSettings { it.copy(haptics = v) } } })
+        T("Tuned for this phone: " + haptics.motor.label.replaceFirstChar { it.lowercase() } + ".", Type.caption, color = P.onInkFaint,
+            modifier = Modifier.padding(start = 40.dp, bottom = 6.dp))
+        StaySignedInRow()
+    }
+    val notifications: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
+        Caps("Notifications", P.onInkFaint, Modifier.padding(top = if (wide) 0.dp else 20.dp, bottom = 4.dp))
+        SettingRow(Icons.Outlined.ErrorOutline, "Low attendance alerts", right = { Toggle(st.lowAttendanceAlerts) { v -> updateSettings { it.copy(lowAttendanceAlerts = v) } } })
+        SettingRow(Icons.Outlined.Alarm, "Class reminders", right = { Toggle(st.classReminders) { v -> updateSettings { it.copy(classReminders = v) } } })
+        if (st.classReminders) Box(Modifier.padding(start = 38.dp, bottom = 8.dp)) {
+            Choice(listOf(5, 10, 15, 30), st.reminderMinutes, { "$it min" }) { v -> updateSettings { it.copy(reminderMinutes = v) } }
+        }
+        SettingRow(Icons.Outlined.Description, "Exam reminders", right = { Toggle(st.examReminders) { v -> updateSettings { it.copy(examReminders = v) } } })
+    }
+    val targetAndPets: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
+        Caps("Attendance target", P.onInkFaint, Modifier.padding(top = if (wide) 0.dp else 20.dp, bottom = 12.dp))
+        Choice(com.student.amizoneplus.logic.TARGETS, st.threshold, { "$it%" }) { v -> updateSettings { it.copy(threshold = v) } }
+        Caps("Pets", P.onInkFaint, Modifier.padding(top = 20.dp, bottom = 12.dp))
+        val petOpts = listOf("cat", "dog", "both", "none")
+        Choice(petOpts.indices.toList(), petOpts.indexOf(st.pets).coerceAtLeast(0),
+            { listOf("Cat", "Dog", "Both", "Off")[it] }) { i -> updateSettings { it.copy(pets = petOpts[i]) } }
+        T("Tap to pet. Drag to pick up, throw, or drop onto anything. Hold one over a tab to take it there.",
+            Type.caption, ink = true, sub = true, modifier = Modifier.padding(top = 10.dp))
+    }
     HeroPage(
         heroColor = P.sun,
         refreshing = s.refreshing,
@@ -156,16 +188,34 @@ fun MoreScreen(
                 StatTile(latest?.let { "%.2f".format(it.cgpa) } ?: "—", "CGPA", P.onHero.copy(alpha = 0.08f), onClick = { results = true })
                 StatTile(latest?.let { "%.2f".format(it.sgpa) } ?: "—", "SGPA", P.onHero.copy(alpha = 0.08f), onClick = { results = true })
             }
+            if (wide) {
+                // Tablets: your semesters as a chart, the app card, and a sticker wall.
+                if (sems.isNotEmpty()) SemesterChart(sems) { results = true }
+                Box(Modifier.padding(top = 14.dp)) { AboutCard(checkUpdates, s.username, p?.email, getPassword, onHero = true) }
+                com.student.amizoneplus.ui.kit.StickerWall(listOf("CGPA COPE", "RELAX", "LIT", "VIVA WHAT VIVA", "NO CAP"), P.coral,
+                    Modifier.padding(top = 14.dp), height = 300.dp)
+            }
         },
     ) {
-        Rise(1) {
-            Ink(padding = 20.dp) {
-                SettingRow(Icons.Outlined.MilitaryTech, "Badges", onClick = onBadges)
-                SettingRow(Icons.Outlined.School, "Results by subject", onClick = { results = true })
-                SettingRow(Icons.Outlined.Language, "Open Amizone website", onClick = { openWeb(com.student.amizoneplus.data.AmizoneClient.BASE + "/Home", "Amizone") })
+      if (wide) {
+        // Tablets: settings in two columns.
+        Row(horizontalArrangement = Arrangement.spacedBy(L.block), verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(L.block)) {
+                Ink(padding = 20.dp) { shortcuts() }
+                Ink { feel() }
+                Ink(padding = 20.dp) { SettingRow(Icons.AutoMirrored.Outlined.Logout, "Sign out", danger = true, onClick = { haptics.warning(); confirmOut = true }) }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(L.block)) {
+                Ink { notifications() }
+                Ink { targetAndPets() }
             }
         }
+      } else {
+        Rise(1) { Ink(padding = 20.dp) { shortcuts() } }
         Rise(2) {
+            Ink { feel(); notifications(); targetAndPets() }
+        }
+        if (false) {
             Ink {
                 Caps("Feel", P.onInkFaint, Modifier.padding(bottom = 4.dp))
                 SettingRow(Icons.Outlined.Vibration, "Haptic feedback", right = { Toggle(st.haptics) { v -> updateSettings { it.copy(haptics = v) } } })
@@ -194,6 +244,7 @@ fun MoreScreen(
             Ink(padding = 20.dp) { SettingRow(Icons.AutoMirrored.Outlined.Logout, "Sign out", danger = true, onClick = { haptics.warning(); confirmOut = true }) }
         }
         Rise(4) { AboutCard(checkUpdates, s.username, p?.email, getPassword) }
+      }
     }
 
     if (confirmOut) AlertDialog(
@@ -235,7 +286,7 @@ private fun StaySignedInRow() {
 }
 
 @Composable
-private fun AboutCard(checkUpdates: () -> Unit, username: String?, email: String?, getPassword: () -> String?) {
+private fun AboutCard(checkUpdates: () -> Unit, username: String?, email: String?, getPassword: () -> String?, onHero: Boolean = false) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val haptics = LocalHaptics.current
     val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "2" }
@@ -337,5 +388,45 @@ private fun ResultsSheet(s: UiState, onClose: () -> Unit) {
             }
         }
         Row { Btn("Close", BtnKind.Ink, onClick = onClose) }
+    }
+}
+
+/** Tablets: SGPA per semester as bars, with the CGPA trend as a line. Tap for full results. */
+@Composable
+private fun SemesterChart(sems: List<com.student.amizoneplus.data.SemesterResult>, onOpen: () -> Unit) {
+    Column(
+        Modifier.padding(top = 14.dp).fillMaxWidth().press(onOpen, Feel.Tap, 0.98f)
+            .background(P.onHero.copy(alpha = 0.08f), SquircleShape(24.dp)).padding(18.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            T("SEMESTERS", Type.title, color = P.onHero, modifier = Modifier.weight(1f))
+            T("SGPA bars · CGPA line", Type.caption, color = P.onHero.copy(alpha = 0.6f))
+        }
+        val lo = 5.0; val hi = 10.0
+        androidx.compose.foundation.Canvas(Modifier.padding(top = 14.dp).fillMaxWidth().height(150.dp)) {
+            val n = sems.size
+            val gap = 14.dp.toPx()
+            val bw = minOf((size.width - gap * (n - 1)) / n, 64.dp.toPx())
+            fun y(v: Double) = size.height * (1f - ((v - lo) / (hi - lo)).toFloat().coerceIn(0f, 1f))
+            sems.forEachIndexed { i, sm ->
+                val x = i * (size.width / n) + (size.width / n - bw) / 2
+                drawPath(com.student.amizoneplus.ui.kit.squirclePath(androidx.compose.ui.geometry.Rect(x, y(sm.sgpa), x + bw, size.height), 12.dp.toPx()), P.onHero.copy(alpha = 0.85f))
+            }
+            val line = androidx.compose.ui.graphics.Path()
+            sems.forEachIndexed { i, sm ->
+                val x = i * (size.width / n) + size.width / n / 2
+                if (i == 0) line.moveTo(x, y(sm.cgpa)) else line.lineTo(x, y(sm.cgpa))
+            }
+            drawPath(line, P.cream, style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
+            sems.forEachIndexed { i, sm -> drawCircle(P.cream, 5.dp.toPx(), androidx.compose.ui.geometry.Offset(i * (size.width / n) + size.width / n / 2, y(sm.cgpa))) }
+        }
+        Row(Modifier.padding(top = 8.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            sems.forEach { sm ->
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    T("%.2f".format(sm.sgpa), Type.label, color = P.onHero, maxLines = 1)
+                    T(sm.semester.filter { it.isDigit() }.ifEmpty { sm.semester }.let { "Sem $it" }, Type.caption, color = P.onHero.copy(alpha = 0.6f), maxLines = 1)
+                }
+            }
+        }
     }
 }
