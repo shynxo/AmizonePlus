@@ -107,7 +107,8 @@ object Parsers {
                 endMs = end,
                 faculty = htmlText(e.optString("FacultyName")),
                 room = htmlText(e.optString("RoomNo")),
-                state = attendanceState(e.optString("AttndColor")),
+                // Amizone strikes through a cancelled class (className "StrikeOutClass").
+                state = if (e.optString("className").contains("StrikeOut", true)) "cancelled" else attendanceState(e.optString("AttndColor")),
             )
         }
         return out.sortedBy { it.startMs }

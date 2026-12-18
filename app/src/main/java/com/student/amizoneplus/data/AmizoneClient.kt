@@ -3,6 +3,7 @@ package com.student.amizoneplus.data
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -101,7 +102,8 @@ class AmizoneClient(private val credentials: () -> Credentials?) {
             timeInMillis = fromMs; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0)
         }
         val end = (start.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, days) }
-        return Parsers.schedule(get("/Calendar/home/GetDiaryEvents?start=${fmt.format(start.time)}&end=${fmt.format(end.time)}", ajax = true))
+        val raw = get("/Calendar/home/GetDiaryEvents?start=${fmt.format(start.time)}&end=${fmt.format(end.time)}", ajax = true)
+        return Parsers.schedule(raw)
     }
 
     /**
@@ -154,7 +156,17 @@ class AmizoneClient(private val credentials: () -> Credentials?) {
                 }
             }
         }
-        val history = async { attempt("History", emptyList()) { schedule(now - 28L * 86_400_000, 28) } }
+        // Amizone only returns classes for a past date when asked for a short range (a
+        // day or so); a week-long range that starts in the past comes back with none. So the
+        // last four weeks are fetched a day at a time, a few at once.
+        val history = async {
+            attempt("History", emptyList()) {
+                val gate = kotlinx.coroutines.sync.Semaphore(4)
+                coroutineScope {
+                    (28 downTo 1).map { d -> async { gate.withPermit { schedule(now - d * 86_400_000L, 0) } } }.flatMap { it.await() }
+                }.distinctBy { it.code + "@" + it.startMs }.sortedBy { it.startMs }
+            }
+        }
         val results = async { attempt<Results?>("Results", null) { Parsers.results(get("/Examination/Examination")) } }
         val notices = async { attempt("Documents", emptyList()) { Parsers.noticeDocs(get("/StudentDocument/StudentDocument")) } }
 

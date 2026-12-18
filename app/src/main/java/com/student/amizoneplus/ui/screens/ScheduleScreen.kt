@@ -68,9 +68,15 @@ fun ScheduleScreen(s: UiState, onRefresh: () -> Unit, banner: (@Composable () ->
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
     val exams = s.data?.exams?.exams.orEmpty()
-    val days = remember { List(7) { i -> Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, i) }.timeInMillis } }
-    val classes = s.data?.schedule.orEmpty().filter { sameDay(it.startMs, day) }
-    val hot = classes.firstOrNull { it.endMs > now }
+    // The past week (kept from earlier refreshes) and the week ahead.
+    val days = remember { List(PAST_DAYS + 7) { i -> Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, i - PAST_DAYS) }.timeInMillis } }
+    val all = remember(s.data) {
+        (s.data?.schedule.orEmpty() + s.data?.history.orEmpty()).distinctBy { it.code + "@" + it.startMs }.sortedBy { it.startMs }
+    }
+    val classes = all.filter { sameDay(it.startMs, day) }
+    val hot = classes.firstOrNull { it.endMs > now && it.state != "cancelled" }
+    val groups = labGroups(classes)
+    val hotGroup = groups.firstOrNull { g -> hot != null && hot in g }
     val tz = TimeZone.getDefault().let { z ->
         val off = z.getOffset(now) / 60000
         "UTC" + (if (off >= 0) "+" else "-") + "%d".format(kotlin.math.abs(off) / 60) + (if (off % 60 != 0) ":%02d".format(kotlin.math.abs(off) % 60) else "")
@@ -88,8 +94,19 @@ fun ScheduleScreen(s: UiState, onRefresh: () -> Unit, banner: (@Composable () ->
                 MenuButton()
             }
             Box(Modifier.fillMaxWidth().padding(top = 18.dp), contentAlignment = Alignment.Center) {
-                ClockDial(classes.map { Triple(it.startMs, it.endMs, it == hot) }, Modifier.fillMaxWidth(0.78f).aspectRatio(1f))
+                ClockDial(
+                    groups.flatMap { g -> g.map { com.student.amizoneplus.ui.kit.ClockArc(it.startMs, it.endMs, g == hotGroup, lab = g.size > 1, cancelled = it.state == "cancelled") } },
+                    Modifier.fillMaxWidth().aspectRatio(1f),
+                    links = groups.filter { it.size > 1 }.flatMap { g -> g.zipWithNext { a, b -> com.student.amizoneplus.ui.kit.ClockArc(a.endMs, b.startMs, g == hotGroup, lab = true) } },
+                )
             }
+            ClockLegend(
+                hot = hotGroup != null,
+                plain = groups.any { g -> g != hotGroup && g.size == 1 && g[0].state != "cancelled" },
+                lab = groups.any { g -> g != hotGroup && g.size > 1 },
+                cancelled = classes.any { it.state == "cancelled" },
+                modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+            )
             Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.background(P.onHero.copy(alpha = 0.08f), SquircleShape(50)).padding(horizontal = 14.dp, vertical = 8.dp)) { T(tz, Type.label, color = P.onHero) }
                 Box(Modifier.weight(1f))
@@ -105,11 +122,22 @@ fun ScheduleScreen(s: UiState, onRefresh: () -> Unit, banner: (@Composable () ->
         AnimatedContent(tab, transitionSpec = { fadeIn(tween(280, easing = Motion.emphasized)) togetherWith fadeOut(tween(140)) }, label = "tab") { t ->
             Column(verticalArrangement = Arrangement.spacedBy(L.block)) {
                 if (t == "classes") {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val f = SimpleDateFormat("EEE d", Locale.getDefault())
-                        days.forEachIndexed { i, d ->
+                    val strip = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = PAST_DAYS - 2)
+                    androidx.compose.foundation.lazy.LazyRow(state = strip, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(days.size) { i ->
+                            val d = days[i]
+                            val f = SimpleDateFormat("EEE d", Locale.getDefault())
                             val active = sameDay(d, day)
-                            val n = s.data?.schedule.orEmpty().count { sameDay(it.startMs, d) }
+                            val onDay = all.filter { sameDay(it.startMs, d) && it.state != "cancelled" }
+                            val past = i < PAST_DAYS
+                            // Past days: green if you made every marked class, red if you missed one.
+                            val dot = when {
+                                onDay.isEmpty() -> null
+                                onDay.any { it.state == "absent" } -> P.bad
+                                onDay.any { it.state == "present" } -> P.good
+                                active -> P.coral
+                                else -> P.sub
+                            }
                             Row(
                                 Modifier.press({ day = d }, if (active) Feel.None else Feel.Select, 0.94f)
                                     .background(if (active) P.cream else Color.Transparent, SquircleShape(50))
@@ -117,22 +145,14 @@ fun ScheduleScreen(s: UiState, onRefresh: () -> Unit, banner: (@Composable () ->
                                     .padding(horizontal = 14.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Caps(if (i == 0) "Today" else f.format(Date(d)), if (active) P.onCream else P.text)
-                                if (n > 0) Box(Modifier.padding(start = 8.dp).size(6.dp).background(if (active) P.coral else P.sub, CircleShape))
+                                Caps(when (i) { PAST_DAYS -> "Today"; PAST_DAYS - 1 -> "Yesterday"; else -> f.format(Date(d)) }, if (active) P.onCream else if (past) P.sub else P.text)
+                                if (dot != null) Box(Modifier.padding(start = 8.dp).size(6.dp).background(dot, CircleShape))
                             }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Chip("Upcoming", Tone.Ink, P.coral)
-                        Chip("Done", Tone.Ink, P.sage)
-                    }
-                    if (classes.isEmpty()) T("No classes on this day.", Type.body, sub = true, align = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 32.dp))
-                    var nowShown = !sameDay(day, now)
-                    classes.forEachIndexed { i, c ->
-                        if (!nowShown && c.startMs > now) { nowShown = true; NowLine(now) }
-                        Rise(i) { ClassRow(c) }
-                    }
-                    if (!nowShown && classes.isNotEmpty()) NowLine(now)
+                    if (classes.isEmpty()) T(if (day < now && !sameDay(day, now)) "No classes on record for this day." else "No classes on this day.",
+                        Type.body, sub = true, align = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 32.dp))
+                    ClassTimeline(classes, now, showNow = sameDay(day, now))
                 } else {
                     s.data?.exams?.title?.let { T(it.uppercase(), Type.caption, sub = true) }
                     if (exams.isEmpty()) T("No exams scheduled right now.", Type.body, sub = true, align = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 32.dp))
@@ -172,11 +192,4 @@ fun ScheduleScreen(s: UiState, onRefresh: () -> Unit, banner: (@Composable () ->
     }
 }
 
-/** The reference's "now" marker: a sky time chip with a line across. */
-@Composable
-private fun NowLine(now: Long) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.background(P.sky, SquircleShape(50)).padding(horizontal = 10.dp, vertical = 4.dp)) { T(hm(now), Type.caption, color = P.onHero) }
-        Box(Modifier.weight(1f).height(1.5.dp).background(P.sky.copy(alpha = 0.6f)))
-    }
-}
+private const val PAST_DAYS = 7

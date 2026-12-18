@@ -657,7 +657,8 @@ fun dayLine(d: com.student.amizoneplus.logic.WeekDay, isToday: Boolean): String?
  * A dotted guide marks [highlight].
  */
 @Composable
-fun AreaChart(values: List<Float>, modifier: Modifier = Modifier, fill: Color = P.coral, highlight: Int? = null, guide: Color = P.onHero) {
+fun AreaChart(values: List<Float>, modifier: Modifier = Modifier, fill: Color = P.coral, highlight: Int? = null, guide: Color = P.onHero,
+              lines: List<Pair<Float, Color>> = emptyList()) {
     val reveal = remember { Animatable(0f) }
     val morph = remember { Animatable(1f) }
     var from by remember { mutableStateOf(values) }
@@ -688,6 +689,10 @@ fun AreaChart(values: List<Float>, modifier: Modifier = Modifier, fill: Color = 
             drawPath(line, guide, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
             pts.forEachIndexed { i, v -> if (i % 3 == 0 || i == pts.lastIndex) drawCircle(guide, 3.5.dp.toPx(), Offset(i * step, y(v))) }
         }
+        // Reference lines (e.g. 50%, the target), dashed so they read over the fill.
+        lines.forEach { (v, c) ->
+            drawLine(c, Offset(0f, y(v)), Offset(w, y(v)), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 5.dp.toPx())))
+        }
         highlight?.takeIf { it in pts.indices }?.let { i ->
             val x = i * step
             drawLine(guide, Offset(x, 0f), Offset(x, h), 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 6.dp.toPx())), cap = StrokeCap.Round)
@@ -695,6 +700,9 @@ fun AreaChart(values: List<Float>, modifier: Modifier = Modifier, fill: Color = 
         }
     }
 }
+
+/** Where [AreaChart] draws a value, as a fraction of its height from the top. */
+fun areaChartY(v: Float) = 1f - v.coerceIn(0f, 1f) * 0.86f - 0.04f
 
 private fun interp(a: List<Float>, b: List<Float>, t: Float): List<Float> {
     if (a.isEmpty()) return b
@@ -710,7 +718,7 @@ private fun interp(a: List<Float>, b: List<Float>, t: Float): List<Float> {
  * today's classes as arcs (current/next highlighted), and live hands.
  */
 @Composable
-fun ClockDial(arcs: List<Triple<Long, Long, Boolean>>, modifier: Modifier = Modifier) {
+fun ClockDial(arcs: List<ClockArc>, modifier: Modifier = Modifier, links: List<ClockArc> = emptyList()) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
     val sweep = remember { Animatable(0f) }
@@ -730,41 +738,135 @@ fun ClockDial(arcs: List<Triple<Long, Long, Boolean>>, modifier: Modifier = Modi
     Canvas(modifier.then(hands)) {
         val c = center
         val r = size.minDimension / 2
-        drawCircle(Color.White, r)
-        // Fine ticks
-        for (i in 0 until 120) {
-            val a = Math.toRadians(i * 3.0 - 90)
-            val len = if (i % 10 == 0) r * 0.1f else r * 0.04f
-            val o = Offset((c.x + cos(a) * r * 0.97f).toFloat(), (c.y + sin(a) * r * 0.97f).toFloat())
-            val inn = Offset((c.x + cos(a) * (r * 0.97f - len)).toFloat(), (c.y + sin(a) * (r * 0.97f - len)).toFloat())
-            drawLine(if (i % 10 == 0) P.onHero else P.onHero.copy(alpha = 0.18f), inn, o, if (i % 10 == 0) 2.dp.toPx() else 1.dp.toPx())
+        // A round white face in a soft white halo; the hour dots and the class track follow
+        // the same outline.
+        val face = r * 0.9f
+        for (k in 14 downTo 1) {
+            drawPath(superellipse(c, face * (1f + k * 0.008f)), Color.White.copy(alpha = 0.05f))
         }
+        drawPath(superellipse(c, face), ClockFace)
         fun angleOf(ms: Long): Float {
             val cal = Calendar.getInstance().apply { timeInMillis = ms }
             val h = cal.get(Calendar.HOUR) + cal.get(Calendar.MINUTE) / 60f + cal.get(Calendar.SECOND) / 3600f
             return h / 12f * 360f - 90f
         }
-        // Class arcs on two rings: highlighted (current/next) on the inner ring in coral.
-        val ringW = r * 0.13f
-        arcs.forEach { (start, end, hot) ->
-            val a0 = angleOf(start)
-            val span = ((end - start) / 3_600_000f) * 30f * sweep.value
-            val rr2 = if (hot) r * 0.42f else r * 0.56f
-            drawArc(if (hot) P.coral else P.sage.copy(alpha = 0.9f), a0, span.coerceAtMost(359f), false,
-                topLeft = Offset(c.x - rr2, c.y - rr2), size = Size(rr2 * 2, rr2 * 2), style = Stroke(ringW, cap = StrokeCap.Butt))
+        // Hour dashes just inside the edge; longer and darker at 12, 3, 6 and 9.
+        for (i in 0 until 12) {
+            val big = i % 3 == 0
+            val deg = i * 30f - 90f
+            drawLine(P.onHero.copy(alpha = if (big) 0.7f else 0.25f), onSquircle(c, face * (if (big) 0.885f else 0.905f), deg), onSquircle(c, face * 0.955f, deg),
+                (if (big) 2.6f else 1.8f).dp.toPx(), cap = StrokeCap.Round)
+        }
+        // Classes: rounded segments on one track that runs around the squircle, over a faint
+        // groove showing the whole 12 hours. The current/next class is coral and a bit bolder,
+        // lab periods are lilac and stapled across their break, cancelled ones dashed.
+        val track = face * 0.8f
+        val ringW = face * 0.085f
+        drawPath(squircleArc(c, track, -90f, 359.9f), P.onHero.copy(alpha = 0.05f), style = Stroke(ringW))
+        fun colorOf(a: ClockArc) = when { a.cancelled -> P.onHero.copy(alpha = 0.25f); a.hot -> P.coral; a.lab -> P.lilac; else -> ClockClass }
+        arcs.forEach { a ->
+            val span = (((a.end - a.start) / 3_600_000f) * 30f * sweep.value).coerceAtMost(359f)
+            if (span <= 0.5f) return@forEach
+            val w = if (a.hot) ringW * 1.25f else ringW
+            // Round caps eat into the gap between classes; pull the ends in so they still part.
+            val inset = (w / 2 / track * 57.3f).coerceAtMost(span / 3)
+            if (a.cancelled) {
+                // A hollow pill with a line struck through it, like the struck-out name on its card.
+                val seg = squircleArc(c, track, angleOf(a.start) + inset, span - inset * 2)
+                val edge = 1.6.dp.toPx()
+                drawPath(seg, P.onHero.copy(alpha = 0.3f), style = Stroke(w, cap = StrokeCap.Round))
+                drawPath(seg, ClockFace, style = Stroke(w - edge * 2, cap = StrokeCap.Round))
+                drawPath(seg, P.onHero.copy(alpha = 0.35f), style = Stroke(edge, cap = StrokeCap.Round))
+            } else drawPath(squircleArc(c, track, angleOf(a.start) + inset, span - inset * 2), colorOf(a), style = Stroke(w, cap = StrokeCap.Round))
+        }
+        if (sweep.value > 0.95f) links.forEach { a ->
+            val span = ((a.end - a.start) / 3_600_000f) * 30f
+            val ext = ringW / track * 57.3f
+            for (k in listOf(-0.3f, 0.3f)) drawPath(squircleArc(c, track + ringW * k, angleOf(a.start) - ext, span + ext * 2), colorOf(a),
+                style = Stroke(ringW * 0.16f, cap = StrokeCap.Round))
         }
         // Hands
         val cal = Calendar.getInstance().apply { timeInMillis = now }
         val hA = Math.toRadians(((cal.get(Calendar.HOUR) + cal.get(Calendar.MINUTE) / 60f) / 12f * 360f - 90f).toDouble())
         val mA = Math.toRadians(((cal.get(Calendar.MINUTE) + cal.get(Calendar.SECOND) / 60f) / 60f * 360f - 90f).toDouble())
         val sA = Math.toRadians((cal.get(Calendar.SECOND) / 60f * 360f - 90f).toDouble())
-        drawLine(P.onHero, c, Offset((c.x + cos(hA) * r * 0.45f).toFloat(), (c.y + sin(hA) * r * 0.45f).toFloat()), 3.dp.toPx(), cap = StrokeCap.Round)
-        drawLine(P.onHero, c, Offset((c.x + cos(mA) * r * 0.7f).toFloat(), (c.y + sin(mA) * r * 0.7f).toFloat()), 2.dp.toPx(), cap = StrokeCap.Round)
-        drawLine(P.red, Offset((c.x - cos(sA) * r * 0.12f).toFloat(), (c.y - sin(sA) * r * 0.12f).toFloat()),
-            Offset((c.x + cos(sA) * r * 0.78f).toFloat(), (c.y + sin(sA) * r * 0.78f).toFloat()), 1.5.dp.toPx(), cap = StrokeCap.Round)
-        drawCircle(P.onHero, 4.dp.toPx(), c)
+        // Classic slotted-spear hands (the hour hand a shorter, sturdier copy of the minute
+        // hand), each with a soft shadow under it.
+        fun hand(path: Path, angle: Double) {
+            val deg = Math.toDegrees(angle).toFloat()
+            val drop = 1.5.dp.toPx()
+            withTransform({ translate(c.x, c.y + drop); rotate(deg, Offset.Zero) }) { drawPath(path, P.onHero.copy(alpha = 0.12f)) }
+            withTransform({ translate(c.x, c.y); rotate(deg, Offset.Zero) }) { drawPath(path, P.onHero) }
+        }
+        hand(minuteHandPath(face * 0.5f, widen = 1.3f), hA)
+        hand(minuteHandPath(face * 0.72f), mA)
+        drawLine(P.red, Offset((c.x - cos(sA) * face * 0.1f).toFloat(), (c.y - sin(sA) * face * 0.1f).toFloat()),
+            Offset((c.x + cos(sA) * face * 0.7f).toFloat(), (c.y + sin(sA) * face * 0.7f).toFloat()), 1.3.dp.toPx(), cap = StrokeCap.Round)
+        drawCircle(P.red, 2.6.dp.toPx(), c)
     }
 }
+
+/* Hands, drawn pointing along +x from the pivot at (0, 0); holes are cut out so the face shows through. */
+
+private fun circlePath(cx: Float, cy: Float, r: Float) = Path().apply { addOval(Rect(cx - r, cy - r, cx + r, cy + r)) }
+
+/** Minute hand: a small ring at the pivot and a long tapering spear with a slot down its middle. */
+fun minuteHandPath(len: Float, widen: Float = 1f): Path {
+    val u = len
+    // Widths scale with length; [widen] keeps a shorter hand from looking pinched.
+    fun y(v: Float) = u * v * widen
+    var solid = circlePath(0f, 0f, y(0.0878f))
+    solid = solid.unionWith(Path().apply {
+        moveTo(u * 0.0540f, -y(0.0351f))
+        quadraticTo(u * 0.2f, -y(0.0540f), u * 0.3f, -y(0.0486f))
+        quadraticTo(u * 0.75f, -y(0.0270f), u, 0f)
+        quadraticTo(u * 0.75f, y(0.0270f), u * 0.3f, y(0.0486f))
+        quadraticTo(u * 0.2f, y(0.0540f), u * 0.0540f, y(0.0351f))
+        close()
+    })
+    val holes = circlePath(0f, 0f, y(0.0378f)).unionWith(Path().apply {
+        moveTo(u * 0.13f, 0f)
+        quadraticTo(u * 0.14f, -y(0.0189f), u * 0.22f, -y(0.0203f))
+        quadraticTo(u * 0.5f, -y(0.0162f), u * 0.66f, 0f)
+        quadraticTo(u * 0.5f, y(0.0162f), u * 0.22f, y(0.0203f))
+        quadraticTo(u * 0.14f, y(0.0189f), u * 0.13f, 0f)
+        close()
+    })
+    return solid.minus(holes)
+}
+
+/* Outline geometry for the clock: a superellipse |x|^n + |y|^n = R^n. n = 2 is a circle;
+   raise it (about 4.6) for a squircle face. */
+private const val SQ_N = 2.0
+
+/** The point on a squircle of half-size [rad] around [c] in direction [deg] (0° = 3 o'clock). */
+fun onSquircle(c: Offset, rad: Float, deg: Float): Offset {
+    val t = Math.toRadians(deg.toDouble())
+    val cs = cos(t); val sn = sin(t)
+    val k = rad / Math.pow(Math.pow(kotlin.math.abs(cs), SQ_N) + Math.pow(kotlin.math.abs(sn), SQ_N), 1 / SQ_N)
+    return Offset((c.x + cs * k).toFloat(), (c.y + sn * k).toFloat())
+}
+
+/** A stretch of a squircle from [startDeg], [sweepDeg] long. */
+fun squircleArc(c: Offset, rad: Float, startDeg: Float, sweepDeg: Float): Path = Path().apply {
+    val steps = (sweepDeg / 1.5f).toInt().coerceAtLeast(2)
+    for (i in 0..steps) {
+        val p = onSquircle(c, rad, startDeg + sweepDeg * i / steps)
+        if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
+    }
+}
+
+/** A whole squircle. */
+fun superellipse(c: Offset, rad: Float): Path = squircleArc(c, rad, 0f, 360f).apply { close() }
+
+/** The clock's face colour. */
+val ClockFace = Color.White
+
+/** A class on the clock: the app's sage, a shade deeper so it shows on white. */
+val ClockClass = Color(0xFF9FB7A8)
+
+/** One class on the [ClockDial]. */
+data class ClockArc(val start: Long, val end: Long, val hot: Boolean, val lab: Boolean = false, val cancelled: Boolean = false)
 
 /** Segmented toggle with a sliding indicator. */
 @Composable

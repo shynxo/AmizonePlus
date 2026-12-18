@@ -7,7 +7,7 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class AttendanceRecord(val code: String, val name: String, val attended: Int, val held: Int)
 
-/** present / absent / pending / na */
+/** present / absent / pending / na / cancelled */
 @Serializable
 data class ScheduledClass(
     val code: String,

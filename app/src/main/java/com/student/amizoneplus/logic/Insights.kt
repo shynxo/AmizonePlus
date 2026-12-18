@@ -41,7 +41,7 @@ fun currentWeek(history: List<ScheduledClass>, schedule: List<ScheduledClass>, n
     val labels = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
     return (0 until 7).map { i ->
         val d = monday.plusDays(i.toLong())
-        val cs = byDay[d].orEmpty()
+        val cs = byDay[d].orEmpty().filter { it.state != "cancelled" }
         val marked = cs.count { it.marked() }
         val present = cs.count { it.state == "present" }
         val kind = when {

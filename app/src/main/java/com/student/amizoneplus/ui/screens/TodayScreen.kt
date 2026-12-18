@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.EventNote
@@ -101,9 +103,61 @@ fun hm(ms: Long): String = DateFormat.getTimeInstance(DateFormat.SHORT).format(D
 /** Daily attendance rate (0..1) for each day with marked classes, oldest first. */
 private fun dailySeries(history: List<ScheduledClass>): List<Pair<Long, Float>> =
     history.filter { it.state == "present" || it.state == "absent" }
-        .groupBy { Calendar.getInstance().apply { timeInMillis = it.startMs }.get(Calendar.DAY_OF_YEAR) }
+        .groupBy { Calendar.getInstance().apply { timeInMillis = it.startMs }.let { c -> c.get(Calendar.YEAR) * 1000 + c.get(Calendar.DAY_OF_YEAR) } }
         .map { (_, cs) -> cs.first().startMs to cs.count { it.state == "present" }.toFloat() / cs.size }
         .sortedBy { it.first }
+
+/**
+ * The daily attendance curve with what it means spelled out: a heading, % marks up the side
+ * (with the target line), and the days along the bottom.
+ */
+@Composable
+private fun LabelledAttendanceChart(series: List<Pair<Long, Float>>, highlight: Int?, target: Int) {
+    val ink = P.onHero
+    val chartH = 140.dp
+    val small = Type.caption.copy(fontSize = 11.sp(), lineHeight = 13.sp())
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            T("Daily attendance", Type.label, color = ink, modifier = Modifier.weight(1f))
+            highlight?.let { i ->
+                T("%.0f%% on %s".format(series[i].second * 100, java.text.SimpleDateFormat("EEE d", java.util.Locale.getDefault()).format(Date(series[i].first))),
+                    small, color = ink, maxLines = 1)
+            }
+        }
+        T("Share of each day's marked classes you attended", small, color = ink.copy(alpha = 0.7f), modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
+        Row(Modifier.fillMaxWidth()) {
+            // % marks, placed where the chart draws those values.
+            val marks = listOfNotNull(1f to "100%", (target / 100f) to "$target%", (0.5f to "50%").takeIf { kotlin.math.abs(target - 50) >= 12 }, 0f to "0%")
+            Box(Modifier.width(38.dp).height(chartH)) {
+                marks.forEach { (v, label) ->
+                    T(label, small.copy(fontWeight = if (label == "$target%") androidx.compose.ui.text.font.FontWeight.Bold else null),
+                        color = if (label == "$target%") P.sun else ink.copy(alpha = 0.75f), maxLines = 1,
+                        modifier = Modifier.offset(y = chartH * com.student.amizoneplus.ui.kit.areaChartY(v) - 7.dp))
+                }
+            }
+            AreaChart(
+                series.map { it.second }, Modifier.weight(1f).height(chartH), P.coral, highlight,
+                lines = listOf(0.5f to ink.copy(alpha = 0.25f), target / 100f to P.sun),
+            )
+        }
+        // Days along the bottom, under their points (thinned out when there are many).
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 38.dp, top = 6.dp).height(16.dp)) {
+            val n = series.size
+            val every = ceil(n / 6.0).toInt().coerceAtLeast(1)
+            val step = maxWidth / (n - 1)
+            val fmt = java.text.SimpleDateFormat(if (n <= 7) "EEE" else "d MMM", java.util.Locale.getDefault())
+            series.forEachIndexed { i, (d, _) ->
+                if (i % every != 0 && i != n - 1) return@forEachIndexed
+                if (i != n - 1 && n - 1 - i < every) return@forEachIndexed // keep clear of the last label
+                val w = 44.dp
+                val x = when (i) { 0 -> 0.dp; n - 1 -> maxWidth - w; else -> step * i - w / 2 }
+                T(fmt.format(Date(d)), small, color = ink.copy(alpha = if (i == highlight) 1f else 0.7f), maxLines = 1,
+                    align = when (i) { 0 -> androidx.compose.ui.text.style.TextAlign.Start; n - 1 -> androidx.compose.ui.text.style.TextAlign.End; else -> androidx.compose.ui.text.style.TextAlign.Center },
+                    modifier = Modifier.offset(x = x).width(w))
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -120,7 +174,7 @@ fun TodayScreen(
     val overall = att.sumOf { it.held }.let { h -> if (h > 0) percent(att.sumOf { it.attended }, h) else 0.0 }
     val low = att.filter { it.held > 0 && percent(it.attended, it.held) < t }
     val today = data?.schedule.orEmpty().filter { sameDay(it.startMs, now) }
-    val upcoming = data?.schedule.orEmpty().firstOrNull { it.endMs > now }
+    val upcoming = data?.schedule.orEmpty().firstOrNull { it.endMs > now && it.state != "cancelled" }
     val live = upcoming != null && upcoming.startMs <= now
     val nextExam = data?.exams?.exams.orEmpty().firstOrNull { (it.timeMs ?: 0) + com.student.amizoneplus.logic.EXAM_LENGTH_MS > now }
     val name = data?.profile?.name ?: s.username ?: ""
@@ -129,7 +183,14 @@ fun TodayScreen(
     val streak = presentStreak(data?.history.orEmpty())
 
     var range by remember { mutableStateOf("4 weeks") }
-    val series = dailySeries(data?.history.orEmpty()).let { if (range == "this week") it.takeLast(7) else it }
+    // Past days plus today's classes marked so far.
+    val weekStart = Calendar.getInstance().apply {
+        timeInMillis = now; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+        add(Calendar.DAY_OF_YEAR, -((get(Calendar.DAY_OF_WEEK) + 5) % 7))
+    }.timeInMillis
+    // Past days plus today's classes marked so far, over the chosen range.
+    val series = dailySeries((data?.history.orEmpty() + data?.schedule.orEmpty().filter { it.startMs <= now }).distinctBy { it.code + "@" + it.startMs })
+        .filter { (d, _) -> d >= if (range == "this week") weekStart else weekStart - 21 * 86_400_000L }
     val week = currentWeek(data?.history.orEmpty(), data?.schedule.orEmpty(), now)
     val todayIdx = (Calendar.getInstance().get(Calendar.DAY_OF_WEEK) + 5) % 7
     var selDay by remember { mutableIntStateOf((Calendar.getInstance().get(Calendar.DAY_OF_WEEK) + 5) % 7) }
@@ -138,15 +199,19 @@ fun TodayScreen(
     val wide = com.student.amizoneplus.ui.shell.isWide()
     val attendanceCard: @Composable () -> Unit = {
             Column(Modifier.fillMaxWidth().perch().background(P.peri, SquircleShape(30.dp)).padding(20.dp).animateContentSize(tween(Motion.MORPH_MS, easing = Motion.emphasized))) {
-                Row(verticalAlignment = Alignment.Top) {
-                    Column(Modifier.weight(1f)) {
-                        T("ATTENDANCE", Type.display.copy(fontSize = 38f.sp(), lineHeight = 38f.sp()), color = P.onHero, maxLines = 1)
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            CountUp(overall, 1, "%", Type.num, P.onHero)
-                            T("  overall", Type.caption, color = P.onHero.copy(alpha = 0.7f), modifier = Modifier.padding(bottom = 8.dp))
-                        }
-                    }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Shrinks rather than cutting off at large font sizes.
+                    androidx.compose.foundation.text.BasicText(
+                        "ATTENDANCE", Modifier.weight(1f).padding(end = 8.dp),
+                        style = Type.display.copy(fontSize = 38f.sp(), lineHeight = 38f.sp(), color = P.onHero), maxLines = 1,
+                        autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 20f.sp(), maxFontSize = 38f.sp()),
+                    )
                     DropdownPill(range, { range = if (range == "4 weeks") "this week" else "4 weeks" }, P.periSoft, P.onHero)
+                }
+                Row(verticalAlignment = Alignment.Bottom) {
+                    CountUp(overall, 1, "%", Type.num, P.onHero)
+                    androidx.compose.material3.Text("  overall", style = Type.caption, color = P.onHero.copy(alpha = 0.7f), maxLines = 1, softWrap = false,
+                        modifier = Modifier.padding(bottom = 8.dp))
                 }
                 Spacer(Modifier.height(18.dp))
                 DayCircles(week, selDay, { selDay = it }, todayIdx = todayIdx)
@@ -158,8 +223,8 @@ fun TodayScreen(
                 Spacer(Modifier.height(4.dp))
                 Spacer(Modifier.height(10.dp))
                 if (series.size >= 2) {
-                    val hl = series.indexOfLast { (Calendar.getInstance().apply { timeInMillis = it.first }.get(Calendar.DAY_OF_WEEK) + 5) % 7 == selDay }
-                    AreaChart(series.map { it.second }, Modifier.fillMaxWidth().height(140.dp), P.coral, hl.takeIf { it >= 0 })
+                    val hl = series.indexOfFirst { sameDay(it.first, weekStart + selDay * 86_400_000L) }.takeIf { it >= 0 }
+                    LabelledAttendanceChart(series, hl, t)
                 } else {
                     T("Your daily attendance chart appears once a few classes are marked.", Type.caption, color = P.onHero.copy(alpha = 0.75f),
                         modifier = Modifier.padding(vertical = 12.dp))
@@ -212,11 +277,28 @@ fun TodayScreen(
                     Column(Modifier.weight(1f)) {
                         when {
                             upcoming != null -> {
-                                T((if (live) "Now: " else "Next: ").uppercase() + upcoming.name.uppercase(), Type.headline.copy(fontSize = 27.sp()), maxLines = 2)
+                                // Short name on one line that shrinks to fit, so the card keeps its size at any font scale.
+                                val short = com.student.amizoneplus.logic.shortCourseName(upcoming.name)
+                                androidx.compose.foundation.text.BasicText(
+                                    (if (live) "NOW: " else "NEXT: ") + short.uppercase().replace("OOPS", "OOPs"),
+                                    style = Type.headline.copy(fontSize = 27.sp(), color = P.text), maxLines = 1,
+                                    autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 16.sp(), maxFontSize = 27.sp()),
+                                )
+                                if (!short.equals(upcoming.name, ignoreCase = true))
+                                    T(upcoming.name, Type.caption, sub = true, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+                                val target = if (live) upcoming.endMs else upcoming.startMs
+                                val dayTag = when {
+                                    sameDay(upcoming.startMs, now) -> null
+                                    sameDay(upcoming.startMs, now + 86_400_000L) -> "Tomorrow"
+                                    else -> java.text.SimpleDateFormat("EEE", java.util.Locale.getDefault()).format(Date(upcoming.startMs))
+                                }
+                                T(listOfNotNull(dayTag, hm(upcoming.startMs), upcoming.room.takeIf { it.isNotBlank() }?.let { "Room $it" }).joinToString(" · "),
+                                    Type.body, sub = true, maxLines = 2, modifier = Modifier.padding(top = 6.dp))
+                                // The timer gets its own line, so it never gets squeezed.
                                 Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    T(listOfNotNull(upcoming.room.takeIf { it.isNotBlank() }?.let { "Room $it" }, hm(upcoming.startMs)).joinToString(" · ") +
-                                        if (live) "  · ends in " else "  · in ", Type.body, sub = true)
-                                    CountdownChip(if (live) upcoming.endMs else upcoming.startMs)
+                                    T(if (live) "Ends in" else "Starts in", Type.caption, sub = true, modifier = Modifier.padding(end = 8.dp))
+                                    if (target - now < 24 * 3_600_000L) CountdownChip(target, if (live) P.sky else P.good)
+                                    else T(com.student.amizoneplus.logic.daysUntil(upcoming.startMs, now).let { d -> "$d day${if (d == 1) "" else "s"}" }, Type.label, color = P.good)
                                 }
                             }
                             nextExam != null -> {
@@ -259,7 +341,7 @@ fun TodayScreen(
                         T("Classes today", Type.label)
                         T(if (today.isNotEmpty()) "${today.count { it.state == "present" }} marked present" else "Nothing scheduled", Type.caption, sub = true, modifier = Modifier.padding(top = 4.dp))
                         Spacer(Modifier.weight(1f))
-                        CountUp(today.size.toDouble(), modifier = Modifier.padding(top = 14.dp))
+                        CountUp(today.count { it.state != "cancelled" }.toDouble(), modifier = Modifier.padding(top = 14.dp))
                     }
                 },
                 right = {
@@ -286,7 +368,7 @@ fun TodayScreen(
         }
 
         if (today.isNotEmpty()) Rise(i++) { SectionLabel("TODAY") }
-        today.forEach { c -> Rise(i++) { ClassRow(c) } }
+        labGroups(today).forEach { g -> Rise(i++) { ClassGroup(g, now) } }
         if (wide) Rise(i++) { com.student.amizoneplus.ui.kit.StickerWall(listOf("75% GANG", "PROXY?", "8AM IS A CRIME", "CANTEEN > CLASS", "SIR I WAS PRESENT"), P.sun, height = 360.dp) }
         Rise(i++) {
             val line = remember { com.student.amizoneplus.ui.kit.Quips.footer() }
@@ -297,36 +379,6 @@ fun TodayScreen(
 
 private fun Float.sp() = androidx.compose.ui.unit.TextUnit(this, androidx.compose.ui.unit.TextUnitType.Sp)
 private fun Int.sp() = this.toFloat().sp()
-
-/** Timeline-style class card: time on the left, details right. */
-@Composable
-fun ClassRow(c: ScheduledClass, onClick: (() -> Unit)? = null) {
-    val now = System.currentTimeMillis()
-    val live = c.startMs <= now && now < c.endMs
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.width(64.dp).padding(top = 18.dp)) {
-            T(hm(c.startMs), Type.caption, sub = !live, color = if (live) P.sky else null)
-        }
-        Card(Modifier.weight(1f), color = if (live) P.cardRaised else P.card, onClick = onClick, padding = 16.dp) {
-            Row(verticalAlignment = Alignment.Top) {
-                Column(Modifier.weight(1f)) {
-                    T(c.name, Type.title.copy(fontSize = 21f.sp(), lineHeight = 23f.sp()), maxLines = 2)
-                    if (c.faculty.isNotBlank()) T(c.faculty, Type.caption, sub = true, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
-                }
-                when (c.state) {
-                    "present" -> Chip("Present", Tone.Good)
-                    "absent" -> Chip("Absent", Tone.Bad)
-                    else -> if (live) Chip("Live", Tone.Sky)
-                }
-            }
-            Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (c.room.isNotBlank()) Chip("Room ${c.room}", Tone.Lav)
-                if (c.code.isNotBlank()) Chip(c.code, Tone.Sage)
-                Chip("${hm(c.startMs)}–${hm(c.endMs)}", Tone.Ghost)
-            }
-        }
-    }
-}
 
 /**
  * The Amizone ID pill. Tap it to open it in place, showing your Amity email and its

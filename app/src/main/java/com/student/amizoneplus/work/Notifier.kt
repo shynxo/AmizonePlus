@@ -127,6 +127,7 @@ object Notifier {
         }
 
         if (s.classReminders) for (c in data.schedule) {
+            if (c.state == "cancelled") continue
             val detail = listOf(tf.format(Date(c.startMs)), c.room.takeIf { it.isNotBlank() }?.let { "Room $it" }, c.faculty)
                 .filter { !it.isNullOrBlank() }.joinToString(" · ")
             at(c.startMs - s.reminderMinutes * 60_000L, "${c.name} in ${s.reminderMinutes} min", detail,
