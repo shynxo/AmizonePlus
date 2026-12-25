@@ -107,6 +107,15 @@ class AmizoneClient(private val credentials: () -> Credentials?) {
     }
 
     /**
+     * One past semester's subjects: the same look-up the Results page makes when you pick a
+     * semester there. Like [keepAlive], it never signs in by itself.
+     */
+    suspend fun semesterCourses(semester: String): List<CourseResult> {
+        val res = raw("/Examination/Examination/ExaminationListSemWise", mapOf("sem" to semester), ajax = true)
+        return if (Parsers.isLoginPage(res.text)) emptyList() else Parsers.semesterCourses(res.text)
+    }
+
+    /**
      * Weekly L / T / P for your courses. Amizone's Programme Structure page is only a
      * semester picker; each semester's courses come from BindProgramList. Start at the
      * likely current semester and widen until every current course is found.
@@ -167,7 +176,14 @@ class AmizoneClient(private val credentials: () -> Credentials?) {
                 }.distinctBy { it.code + "@" + it.startMs }.sortedBy { it.startMs }
             }
         }
-        val results = async { attempt<Results?>("Results", null) { Parsers.results(get("/Examination/Examination")) } }
+        var enrollment = "" // also on the Results page, for when Amizone has no ID card to show
+        val results = async {
+            attempt<Results?>("Results", null) {
+                val page = get("/Examination/Examination")
+                enrollment = Parsers.enrollmentNo(page)
+                Parsers.results(page)
+            }
+        }
         val notices = async { attempt("Documents", emptyList()) { Parsers.noticeDocs(get("/StudentDocument/StudentDocument")) } }
 
         val c = courses.await()
@@ -184,7 +200,8 @@ class AmizoneClient(private val credentials: () -> Credentials?) {
         val quiet = setOf("History", "Documents", "Credits")
         AmizoneData(
             emailPassword = runCatching { Parsers.homeEmailPassword(home) }.getOrDefault(""),
-            profile = profile.await()?.let { if (it.email.isEmpty()) it.copy(email = runCatching { Parsers.homeEmail(home) }.getOrDefault("")) else it },
+            profile = profile.await()?.let { if (it.email.isEmpty()) it.copy(email = runCatching { Parsers.homeEmail(home) }.getOrDefault("")) else it }
+                ?.let { if (it.enrollmentNo.isEmpty()) it.copy(enrollmentNo = enrollment) else it },
             attendance = attendance,
             schedule = schedule.await(),
             history = history.await(),

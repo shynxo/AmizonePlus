@@ -45,7 +45,7 @@ data class Palette(
 private val DarkPalette = Palette(
     dark = true,
     bg = Color(0xFF161617), sheet = Color(0xFF1F1F21), card = Color(0xFF29292C), cardRaised = Color(0xFF34343A),
-    text = Color(0xFFF3F2EE), sub = Color(0xFFA3A3A8), faint = Color(0xFF6C6C72), line = Color(0xFF3A3A40),
+    text = Color(0xFFF3F2EE), sub = Color(0xFFA3A3A8), faint = Color(0xFF85858C), line = Color(0xFF3A3A40),
     cream = Color(0xFFF4F3EF), onCream = Color(0xFF161617),
     good = Color(0xFF8FDCAA), warn = Color(0xFFF7C54A), bad = Color(0xFFFF7B6B),
 )
@@ -53,7 +53,7 @@ private val DarkPalette = Palette(
 private val LightPalette = Palette(
     dark = false,
     bg = Color(0xFFEFEEE9), sheet = Color(0xFFF8F7F4), card = Color(0xFFFFFFFF), cardRaised = Color(0xFFF1F0EC),
-    text = Color(0xFF161617), sub = Color(0xFF616166), faint = Color(0xFF9D9DA2), line = Color(0xFFD9D8D2),
+    text = Color(0xFF161617), sub = Color(0xFF616166), faint = Color(0xFF7E7E85), line = Color(0xFFD9D8D2),
     cream = Color(0xFFFFFFFF), onCream = Color(0xFF161617),
     good = Color(0xFF1E8452), warn = Color(0xFFB07612), bad = Color(0xFFC6402F),
 )
@@ -78,6 +78,8 @@ object P {
     val peri = Color(0xFF6F73F4)
     val periSoft = Color(0xFF8C90F7)
     val sky = Color(0xFFBDE9F4)
+    /** Sky for text, icons and thin lines: deep enough to read on white in light mode. */
+    val skyInk get() = if (cur.dark) sky else Color(0xFF1F7A92)
     val sun = Color(0xFFF7C54A)
     val lilac = Color(0xFF9A9DFA)
     val red = Color(0xFFF14B3B)

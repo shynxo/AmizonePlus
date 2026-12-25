@@ -49,13 +49,27 @@ data class Course(
 data class Profile(val name: String, val program: String, val batch: String, val enrollmentNo: String, val email: String = "")
 
 @Serializable
-data class CourseResult(val code: String, val name: String, val grade: String, val gradePoint: Double, val credits: Double, val max: Double)
+data class CourseResult(
+    val code: String, val name: String, val grade: String, val gradePoint: Double, val credits: Double, val max: Double,
+    val published: String = "",
+)
 
 @Serializable
-data class SemesterResult(val semester: String, val sgpa: Double, val cgpa: Double, val backPapers: String)
+data class SemesterResult(val semester: String, val sgpa: Double, val cgpa: Double, val backPapers: String) {
+    /** "Semester 2", "2" → "2": what Amizone's own semester picker calls it. */
+    val key: String get() = semester.filter { it.isDigit() }.ifEmpty { semester }
+}
 
 @Serializable
-data class Results(val courses: List<CourseResult>, val semesters: List<SemesterResult>)
+data class Results(
+    val courses: List<CourseResult>, // the semester Amizone shows first (the latest)
+    val semesters: List<SemesterResult>,
+    val latest: String = "", // which semester [courses] belongs to
+    val bySemester: Map<String, List<CourseResult>> = emptyMap(), // semester key -> its subjects
+) {
+    fun coursesOf(s: SemesterResult): List<CourseResult> =
+        bySemester[s.key] ?: if (s.key == latest || (latest.isEmpty() && s == semesters.lastOrNull())) courses else emptyList()
+}
 
 @Serializable
 data class NoticeDoc(val title: String, val description: String, val url: String)
@@ -102,6 +116,28 @@ data class Settings(
     val creditOverrides: Map<String, Double> = emptyMap(), // old (credits-based) — no longer used
     val weeklyOverrides: Map<String, Double> = emptyMap(), // course code -> classes per week, set by you
     val pets: String = "both", // "cat", "dog", "both" or "none"
+    val cat: PetLook = PetLook(name = "Mochi"),
+    val dog: PetLook = PetLook(name = "Biscuit"),
+) {
+    val catOn get() = pets == "cat" || pets == "both"
+    val dogOn get() = pets == "dog" || pets == "both"
+    fun withPets(cat: Boolean = catOn, dog: Boolean = dogOn) =
+        copy(pets = if (cat && dog) "both" else if (cat) "cat" else if (dog) "dog" else "none")
+}
+
+/** How one pet looks and behaves (More → Pets). Colours are indexes into the lists in PetStyle.kt. */
+@Serializable
+data class PetLook(
+    val name: String = "",
+    val coat: Int = 0,
+    val marks: Int = -1, // -1: the coat's own markings
+    val eyes: Int = -1, // -1: the coat's own eyes
+    val hat: String = "none",
+    val face: String = "none",
+    val neck: String = "none",
+    val accent: Int = 0,
+    val size: Int = 1, // small, medium, large
+    val energy: Int = 1, // sleepy, normal, chaos
 )
 
 data class Credentials(val username: String, val password: String)

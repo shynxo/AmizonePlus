@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Debug builds only: fills the app with made-up data for checking layouts offline. -->
+        <activity android:name=".debug.DemoSeedActivity" android:exported="true" android:theme="@style/Theme.AmizonePlus" />
+    </application>
+</manifest>

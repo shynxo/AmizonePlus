@@ -20,7 +20,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
@@ -75,6 +82,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.student.amizoneplus.ui.kit.CircleButton
 import com.student.amizoneplus.ui.kit.Feel
@@ -92,7 +101,7 @@ import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 
-enum class Route { Today, Schedule, Subjects, Lms, More }
+enum class Route { Today, Schedule, Subjects, Study, More }
 
 /** Tablet / landscape layouts kick in from 840dp wide (Material's "expanded" width). */
 @Composable
@@ -164,7 +173,7 @@ fun MenuCircleButton(size: androidx.compose.ui.unit.Dp = 48.dp, bg: Color = P.cr
     if (isWide()) return // tablets: the menu button lives in the side rail
     val menu = LocalMenu.current
     Box(
-        Modifier.menuAnchor(menu).perch().size(size).press({ menu.toggle() }, Feel.Select, 0.9f).background(bg, com.student.amizoneplus.ui.kit.SquircleShape(50)),
+        Modifier.menuAnchor(menu).perch().size(size).press({ menu.toggle() }, Feel.Select, 0.9f).semantics { contentDescription = "Menu" }.background(bg, com.student.amizoneplus.ui.kit.SquircleShape(50)),
         contentAlignment = Alignment.Center,
     ) { MenuGlyph({ 0f }, fg, Modifier.size(size * 0.44f)) }
 }
@@ -232,6 +241,21 @@ fun HumanCheckBanner(onSignIn: () -> Unit) {
 
 /* ───────────── Pages ───────────── */
 
+/** Pages whose colour hero has scrolled away, so dark-mode status icons must turn light. */
+val heroScrolledAway = androidx.compose.runtime.mutableStateMapOf<Route, Boolean>()
+
+/** The same, for a full-screen overlay such as the badge collection. */
+val overlayDark = androidx.compose.runtime.mutableStateOf(false)
+
+/** Keeps [heroScrolledAway] up to date for a page that starts with a colour hero. */
+@Composable
+fun TrackHero(route: Route, scroll: ScrollState, edgePx: () -> Float) {
+    LaunchedEffect(route, scroll) {
+        androidx.compose.runtime.snapshotFlow { edgePx().let { it > 0f && scroll.value > it } }.collect { heroScrolledAway[route] = it }
+    }
+    androidx.compose.runtime.DisposableEffect(route) { onDispose { heroScrolledAway.remove(route) } }
+}
+
 private val navClearance: Dp @Composable get() =
     WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (isWide()) 28.dp else L.nav + 36.dp
 
@@ -261,7 +285,7 @@ fun HeroPage(
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val screenH = LocalConfiguration.current.screenHeightDp.dp
     var heroH by remember { mutableFloatStateOf(0f) }
-    val overlap = 28.dp
+    val overlap = 46.dp // deeper than the sheet's corners, so the hero shows behind all of them
 
     if (sheet && isWide()) {
         // Tablet: the colour hero is a pane on the left, the sheet a pane on the right;
@@ -305,6 +329,7 @@ fun HeroPage(
         }
         return
     }
+    com.student.amizoneplus.ui.pets.LocalPetRoute.current?.let { r -> TrackHero(r, scroll) { heroH * 0.45f } } // faded enough that dark icons stop reading
     Box(Modifier.fillMaxSize().background(P.bg)) {
         StretchRefresh(refreshing, onRefresh, Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
@@ -412,7 +437,7 @@ val TABS = listOf(
     Route.Today to Icons.Outlined.Home,
     Route.Schedule to Icons.Outlined.Schedule,
     Route.Subjects to Icons.Outlined.AutoStories,
-    Route.Lms to Icons.Outlined.FolderOpen,
+    Route.Study to Icons.Outlined.FolderOpen,
 )
 
 @Composable
@@ -423,6 +448,8 @@ fun BottomNav(
     accessory: (@Composable () -> Unit)? = null,
     railRight: Boolean = false,
     onFlipRail: () -> Unit = {},
+    /** Over a web page: a plain fade, as blurring the page again on every frame makes it scroll badly. */
+    plain: Boolean = false,
 ) {
     if (isWide()) { NavRail(route, onChange, onBack, railRight, onFlipRail); return }
     val haptics = LocalHaptics.current
@@ -470,15 +497,15 @@ fun BottomNav(
         Box(
             Modifier.fillMaxWidth().height(L.nav + navBottom + 64.dp)
                 .graphicsLayer { alpha = blurAlpha() } // hidden while the quick menu blurs everything
-                .hazeBlur(
+                .then(if (plain) Modifier else Modifier.hazeBlur(
                     HazeInput.Backdrop(hazeState),
                     HazeBlurStyle {
                         blurRadius(20.dp)
                         colorEffects(listOf(HazeColorEffect.tint(P.bg.copy(alpha = 0.35f))))
                         progressive(HazeProgressive.verticalGradient(startIntensity = 0f, endIntensity = 1f))
                     },
-                )
-                .background(Brush.verticalGradient(listOf(Color.Transparent, P.bg.copy(alpha = 0.5f)))),
+                ))
+                .background(Brush.verticalGradient(listOf(Color.Transparent, P.bg.copy(alpha = if (plain) 0.92f else 0.5f)))),
         )
         // The accessory bar rides on top of the nav, the same width, sliding up into place.
         var lastAccessory by remember { androidx.compose.runtime.mutableStateOf(accessory) }
@@ -516,7 +543,7 @@ fun BottomNav(
                         }
                     },
                 )
-                .background(P.nav.copy(alpha = 0.92f), androidx.compose.foundation.shape.RoundedCornerShape(50)).padding(pad), // nav stays a true pill
+                .background(P.nav.copy(alpha = if (plain) 1f else 0.92f), androidx.compose.foundation.shape.RoundedCornerShape(50)).padding(pad), // nav stays a true pill
             contentAlignment = Alignment.Center,
         ) {
             // Tabs: the tile + icons, fading out as the pill shrinks into the back button.
@@ -531,7 +558,7 @@ fun BottomNav(
                                 .onGloballyPositioned { c -> pets?.navTabs?.set(r, c.boundsInWindow()) }
                                 .press({ if (r != route) { haptics.select(); onChange(r) } }, Feel.None, 0.9f),
                             contentAlignment = Alignment.Center,
-                        ) { NavIcon(icon, tint) }
+                        ) { NavIcon(icon, tint, r) }
                     }
                 }
             }
@@ -546,7 +573,7 @@ fun BottomNav(
 }
 
 @Composable
-private fun NavIcon(icon: ImageVector, tint: Color) = Icon(icon, null, tint = tint, modifier = Modifier.size(21.dp))
+private fun NavIcon(icon: ImageVector, tint: Color, route: Route) = Icon(icon, when (route) { Route.Today -> "Home"; Route.Study -> "Study material"; else -> route.name }, tint = tint, modifier = Modifier.size(21.dp))
 
 /** A soft progressive blur under the status bar: strongest at the very top, gone below it. */
 @Composable
@@ -570,12 +597,26 @@ fun StatusBlur(hazeState: HazeState, blurAlpha: () -> Float = { 1f }) {
 @Composable
 fun PillNav(route: Route, onChange: (Route) -> Unit, hazeState: HazeState, modifier: Modifier = Modifier) = BottomNav(route, onChange, hazeState, modifier)
 
+/** Keeps a full-screen page's content clear of the camera (or button bar) when a phone is on its side. */
+@Composable
+fun Modifier.clearOfSides(): Modifier = windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(androidx.compose.foundation.layout.WindowInsetsSides.Horizontal))
+
 /** Width the tablet nav rail takes from the left edge (0 on phones). */
 @Composable
-fun railInset(): Dp = if (isWide() && !LocalRailRight.current) BAY_W + 20.dp else 0.dp
+fun railInset(): Dp = if (isWide()) sideInset(false) + (if (!LocalRailRight.current) BAY_W + 20.dp else 0.dp) else 0.dp
 /** Space the rail takes on the right, when it's been moved there. */
 @Composable
-fun railEndInset(): Dp = if (isWide() && LocalRailRight.current) BAY_W + 20.dp else 0.dp
+fun railEndInset(): Dp = if (isWide()) sideInset(true) + (if (LocalRailRight.current) BAY_W + 20.dp else 0.dp) else 0.dp
+
+/** What a sideways phone loses at one edge: the camera cutout, or the button bar. */
+@Composable
+private fun sideInset(end: Boolean): Dp {
+    val dir = androidx.compose.ui.platform.LocalLayoutDirection.current
+    val cut = WindowInsets.displayCutout.asPaddingValues()
+    val bar = WindowInsets.navigationBars.asPaddingValues()
+    return if (end) maxOf(cut.calculateEndPadding(dir), bar.calculateEndPadding(dir)) else maxOf(cut.calculateStartPadding(dir), bar.calculateStartPadding(dir))
+}
+
 /** Which edge the tablet rail sits on (set in AppRoot from Settings). */
 val LocalRailRight = androidx.compose.runtime.compositionLocalOf { false }
 private val BAY_W = 16.dp + 68.dp + 14.dp
@@ -591,7 +632,18 @@ private fun NavRail(route: Route, onChange: (Route) -> Unit, onBack: (() -> Unit
     val haptics = LocalHaptics.current
     val pets = com.student.amizoneplus.ui.pets.LocalPetWorld.current
     val pad = 6.dp
-    val slot = 64.dp
+    // Sideways phones are short: everything tightens until the whole rail fits between the bars.
+    val barTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val barBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val room = LocalConfiguration.current.screenHeightDp.dp - barTop - barBottom
+    val short = room < 480.dp
+    val menuSize = if (short) 46.dp else 56.dp
+    val gap = if (short) 8.dp else 14.dp
+    val bayPad = 16.dp
+    val bayEdge = if (short) 10.dp else 16.dp
+    val flipSize = if (short) 34.dp else 40.dp
+    val slot = ((room - bayEdge * 2 - menuSize - gap * 2 - flipSize - pad * 2) / TABS.size).coerceIn(40.dp, 64.dp)
+    val side = sideInset(right)
     val railH = slot * TABS.size + pad * 2
     val isBack = TABS.none { it.first == route }
     val idx = TABS.indexOfFirst { it.first == route }.coerceAtLeast(0)
@@ -601,7 +653,7 @@ private fun NavRail(route: Route, onChange: (Route) -> Unit, onBack: (() -> Unit
     val tile = remember { androidx.compose.animation.core.Animatable(slotPx * idx) }
     var dragging by remember { androidx.compose.runtime.mutableStateOf(false) }
     var dragY by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    LaunchedEffect(idx, isBack) { if (!dragging && !isBack) tile.animateTo(slotPx * idx, androidx.compose.animation.core.spring(0.78f, 420f)) }
+    LaunchedEffect(idx, slotPx, isBack) { if (!dragging && !isBack) tile.animateTo(slotPx * idx, androidx.compose.animation.core.spring(0.78f, 420f)) }
     val idxNow by androidx.compose.runtime.rememberUpdatedState(idx)
     val onChangeNow by androidx.compose.runtime.rememberUpdatedState(onChange)
     val shown = if (dragging) (dragY / slotPx).roundToInt().coerceIn(0, TABS.lastIndex) else idx
@@ -614,15 +666,11 @@ private fun NavRail(route: Route, onChange: (Route) -> Unit, onBack: (() -> Unit
     )
     LaunchedEffect(Unit) { pets?.navTop = 0f } // pets walk along the bottom of the screen on tablets
     val menu = LocalMenu.current
-    val menuSize = 56.dp
-    val gap = 14.dp
-    val bayPad = 16.dp
-    val flipSize = 40.dp
-    val bayH = bayPad * 2 + menuSize + gap + h + gap + flipSize
-    Box(Modifier.fillMaxSize(), contentAlignment = if (right) Alignment.CenterEnd else Alignment.CenterStart) {
+    val bayH = bayEdge * 2 + menuSize + gap + h + gap + flipSize
+    Box(Modifier.fillMaxSize().padding(top = if (short) barTop else 0.dp, bottom = if (short) barBottom else 0.dp), contentAlignment = if (right) Alignment.CenterEnd else Alignment.CenterStart) {
         // The bay: the nav's own dark shape, growing out of the screen's left edge with soft
         // concave flares above and below, so it reads as carved from the edge, not stuck on.
-        androidx.compose.foundation.Canvas(Modifier.size(BAY_W, bayH + 64.dp).graphicsLayer { if (right) scaleX = -1f }) {
+        androidx.compose.foundation.Canvas(Modifier.requiredSize(BAY_W + side, bayH + 64.dp).graphicsLayer { if (right) scaleX = -1f }) {
             val f = 32.dp.toPx()            // flare
             val r = 34.dp.toPx()            // outer corner
             val top = f; val bottom = size.height - f; val wpx = size.width
@@ -639,10 +687,10 @@ private fun NavRail(route: Route, onChange: (Route) -> Unit, onBack: (() -> Unit
             }
             drawPath(p, P.nav)
         }
-        Column(Modifier.padding(start = if (right) 0.dp else bayPad, end = if (right) bayPad else 0.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.padding(start = if (right) 0.dp else bayPad + side, end = if (right) bayPad + side else 0.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         // Menu button, at the top of the rail (the quick menu opens from here).
         Box(
-            Modifier.menuAnchor(menu).size(menuSize).press({ menu.toggle() }, Feel.Select, 0.9f)
+            Modifier.menuAnchor(menu).size(menuSize).press({ menu.toggle() }, Feel.Select, 0.9f).semantics { contentDescription = "Menu" }
                 .background(P.cream, com.student.amizoneplus.ui.kit.SquircleShape(50)),
             contentAlignment = Alignment.Center,
         ) { MenuGlyph({ 0f }, P.onCream, Modifier.size(menuSize * 0.42f)) }
@@ -678,7 +726,7 @@ private fun NavRail(route: Route, onChange: (Route) -> Unit, onBack: (() -> Unit
                                 .onGloballyPositioned { c -> pets?.navTabs?.set(r, c.boundsInWindow()) }
                                 .press({ if (r != route) { haptics.select(); onChange(r) } }, Feel.None, 0.9f),
                             contentAlignment = Alignment.Center,
-                        ) { NavIcon(icon, tint) }
+                        ) { NavIcon(icon, tint, r) }
                     }
                 }
             }

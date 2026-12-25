@@ -8,7 +8,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.student.amizoneplus.ui.AppRoot
+import com.student.amizoneplus.ui.Status
 import com.student.amizoneplus.ui.AppViewModel
 
 class MainActivity : ComponentActivity() {
@@ -18,9 +22,19 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         preferHighestRefreshRate()
-        setContent { AppRoot(vm) }
+        setContent {
+            AppRoot(vm)
+            // Ask about reminders once you're in and nothing else is up: not over the welcome
+            // tour, "What's new" or a new badge.
+            val s by vm.state.collectAsStateWithLifecycle()
+            val inside = s.status == Status.SignedIn && !s.whatsNew && s.celebrate.isEmpty()
+            LaunchedEffect(inside) { 
+                if (!inside || Build.VERSION.SDK_INT < 33) return@LaunchedEffect
+                kotlinx.coroutines.delay(1800)
+                askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
         com.student.amizoneplus.work.KeepAlive.schedule(this, 60_000L) // (re)start the session keep-alive
     }
 

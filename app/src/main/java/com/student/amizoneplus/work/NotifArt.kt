@@ -10,7 +10,10 @@ import android.text.TextPaint
 import android.text.TextUtils
 import androidx.core.content.res.ResourcesCompat
 import com.student.amizoneplus.R
+import com.student.amizoneplus.ui.pets.Art
 import com.student.amizoneplus.ui.pets.PetSprites
+import com.student.amizoneplus.ui.pets.Species
+import com.student.amizoneplus.ui.pets.petArt
 
 /**
  * Reminder notifications drawn in the app's own style: a rounded colour card, big
@@ -44,7 +47,7 @@ object NotifArt {
 
         // Pet on the right.
         val petW = if (big) 300 else 150
-        val pet = pickPet(context)
+        val pet = pickPet(context, mood)
         if (pet != null) drawPet(c, pet, mood, w - petW - (if (big) 40 else 26), h - (if (big) 40 else 18), petW)
 
         val left = if (big) 56f else 44f
@@ -100,38 +103,34 @@ object NotifArt {
         return extra
     }
 
-    private data class Pet(val frames: Map<String, Array<String>>, val pal: Map<Char, Int>, val cat: Boolean)
-
-    private fun pickPet(context: Context): Pet? {
-        val choice = runCatching { com.student.amizoneplus.data.Storage(context).loadSettings().pets }.getOrDefault("both")
-        val cat = when (choice) { "cat" -> true; "dog" -> false; "none" -> return null; else -> Math.random() < 0.5 }
-        return if (cat) Pet(PetSprites.CAT, PetSprites.CAT_PALETTE, true) else Pet(PetSprites.DOG, PetSprites.DOG_PALETTE, false)
+    /** One of the student's own pets, dressed as they are in the app. */
+    private fun pickPet(context: Context, mood: Mood): Art? {
+        val s = runCatching { com.student.amizoneplus.data.Storage(context).loadSettings() }.getOrDefault(com.student.amizoneplus.data.Settings())
+        val cat = when (s.pets) { "cat" -> true; "dog" -> false; "none" -> return null; else -> Math.random() < 0.5 }
+        return when (mood) {
+            Mood.Sleep -> if (cat) petArt(Species.Cat, "loaf0", s.cat) else petArt(Species.Dog, "lie0", s.dog)
+            Mood.Sit -> if (cat) petArt(Species.Cat, "sit0", s.cat) else petArt(Species.Dog, "sit_tongue", s.dog)
+        }
     }
 
     /** Draws the sprite with its feet on (x .. x+width, baseline). */
-    private fun drawPet(c: Canvas, pet: Pet, mood: Mood, x: Int, baseline: Int, width: Int) {
-        val name = when (mood) {
-            Mood.Sleep -> if (pet.cat) "loaf0" else "lie0"
-            Mood.Sit -> if (pet.cat) "sit0" else "sit_tongue"
-        }
-        val rows = pet.frames[name] ?: return
+    private fun drawPet(c: Canvas, pet: Art, mood: Mood, x: Int, baseline: Int, width: Int) {
         val px = width / PetSprites.W.toFloat()
         val top = baseline - PetSprites.H * px
         val paint = Paint()
-        rows.forEachIndexed { ry, line ->
-            line.forEachIndexed { rx, ch ->
-                if (ch == '.') return@forEachIndexed
-                paint.color = pet.pal[ch] ?: return@forEachIndexed
-                c.drawRect(x + rx * px, top + ry * px, x + (rx + 1) * px + 0.5f, top + (ry + 1) * px + 0.5f, paint)
-            }
+        for (i in pet.xs.indices) {
+            val rx = pet.xs[i]; val ry = pet.ys[i]
+            paint.color = pet.colors[i]
+            c.drawRect(x + rx * px, top + ry * px, x + (rx + pet.lens[i]) * px + 0.5f, top + (ry + 1) * px + 0.5f, paint)
         }
-        if (mood == Mood.Sleep) { // pixel z's
+        if (mood == Mood.Sleep) { // pixel z's, over its back so they clear any hat
             paint.color = CREAM
             val zs = listOf("KKKK", "..K.", ".K..", "KKKK")
+            val dot = width / 27f // chunkier than the pet, so they still read
             for ((k, sz) in listOf(0 to 0.9f, 1 to 0.65f)) {
-                val zx = x + width * (0.62f + k * 0.16f)
-                val zy = top + PetSprites.H * px * (0.1f - k * 0.12f)
-                zs.forEachIndexed { ry, l -> l.forEachIndexed { rx, ch -> if (ch == 'K') c.drawRect(zx + rx * px * sz, zy + ry * px * sz, zx + (rx + 1) * px * sz, zy + (ry + 1) * px * sz, paint) } }
+                val zx = x + width * (0.33f - k * 0.13f)
+                val zy = top + PetSprites.H * px * (0.36f - k * 0.2f)
+                zs.forEachIndexed { ry, l -> l.forEachIndexed { rx, ch -> if (ch == 'K') c.drawRect(zx + rx * dot * sz, zy + ry * dot * sz, zx + (rx + 1) * dot * sz, zy + (ry + 1) * dot * sz, paint) } }
             }
         }
     }

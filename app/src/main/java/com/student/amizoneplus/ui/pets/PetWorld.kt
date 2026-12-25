@@ -52,6 +52,15 @@ class PetWorld {
     var height = 0f
     var statusTop = 0f
     var density = 1f
+    /** Sprites (and their speeds) are this much bigger: the customise page's stage. */
+    var zoom = 1f
+    /** A stage: one pet that never wanders off. */
+    var stage = false
+    /** Room under the pets' feet, px. */
+    var floorInset = 0f
+    /** A class is on right now, so the pets "study" more. */
+    var inClass = false
+    var engine: PetEngine? = null
 
     val pets = mutableStateListOf<Pet>()
     val fx = mutableStateListOf<Fx>()
@@ -60,7 +69,7 @@ class PetWorld {
     fun nextId() = ++next
 
     /** Where pets walk when not on anything: just above the nav pill. */
-    fun floor() = (if (navTop > 0f) navTop else height) - 2f * density
+    fun floor() = (if (navTop > 0f) navTop else height) - 2f * density - floorInset
 
     /** A perch is usable when it is on this tab, wide enough, and fully on screen. */
     fun usable(p: Perch, r: Route): Boolean {
@@ -122,7 +131,8 @@ class Fx(
     val life: Float = 1f,
     val route: Route,
 ) {
-    enum class Kind { Heart, Zed, Dirt, Bubble, Spark }
+    enum class Kind { Heart, Zed, Dirt, Bubble, Spark, Note }
     var age = 0f
     var follow: Pet? = null
+    var color = androidx.compose.ui.graphics.Color(0xFFA8693F)
 }

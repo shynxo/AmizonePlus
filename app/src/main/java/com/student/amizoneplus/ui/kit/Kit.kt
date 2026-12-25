@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.NorthEast
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -90,6 +92,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.student.amizoneplus.ui.theme.L
@@ -102,6 +106,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
 import kotlin.math.cos
+import androidx.compose.ui.graphics.drawscope.clipPath
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -231,6 +236,8 @@ fun Card(
     feel: Feel = Feel.Tap,
     padding: Dp = L.pad,
     radius: Dp = L.radius,
+    /** Drawn on the card's own colour, under its content and inside its corners. */
+    under: (androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val inFused = LocalInFused.current
@@ -239,6 +246,9 @@ fun Card(
             .perch()
             .press(onClick, feel)
             .then(if (inFused) Modifier else Modifier.background(color, SquircleShape(radius)))
+            .then(if (under == null) Modifier else Modifier.drawBehind {
+                clipPath(squirclePath(Rect(0f, 0f, size.width, size.height), radius.toPx())) { under() }
+            })
             .padding(padding),
         content = content,
     )
@@ -283,6 +293,19 @@ fun Avatar(text: String, color: Color = P.sun, size: Dp = 48.dp) {
     }
 }
 
+/**
+ * A pill track filled to [frac] (0..1). The fill is always a full pill: below one bar-height it
+ * slides out through the track's rounded end, so it empties smoothly all the way to zero.
+ */
+fun androidx.compose.ui.graphics.drawscope.DrawScope.progressPill(frac: Float, track: Color, fill: Color) {
+    val h = size.height
+    val trackPath = squirclePillPath(Rect(0f, 0f, size.width, h))
+    drawPath(trackPath, track)
+    val w = size.width * frac.coerceIn(0f, 1f)
+    if (w <= 0f) return
+    clipPath(trackPath) { drawPath(squirclePillPath(Rect(min(0f, w - h), 0f, w, h)), fill) }
+}
+
 /* ───────────── Pills & chips ───────────── */
 
 enum class Tone { Lav, Ink, Good, Warn, Bad, Ghost, Sage, Sky, Sun, Cream }
@@ -293,7 +316,7 @@ fun Chip(text: String, tone: Tone = Tone.Lav, dot: Color? = null) {
         Tone.Lav -> P.lilac to P.onHero
         Tone.Sage -> P.sage to P.onHero
         Tone.Sky -> P.sky to P.onHero
-        Tone.Sun -> P.sun.copy(alpha = 0.22f) to P.sun
+        Tone.Sun -> P.sun to P.onHero
         Tone.Cream -> P.cream to P.onCream
         Tone.Ink -> P.cardRaised to P.text
         Tone.Good -> P.goodSoft to P.good
@@ -344,31 +367,49 @@ fun SelectorPill(icon: ImageVector, text: String, onClick: () -> Unit) {
 /** "64 employees" — a big number with a small label, on a translucent tile. */
 @Composable
 fun RowScope.StatTile(value: String, label: String, bg: Color, fg: Color = P.onHero, onClick: (() -> Unit)? = null) {
-    Row(
-        Modifier.weight(1f).perch().press(onClick).background(bg, SquircleShape(22.dp)).padding(horizontal = 18.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    // The label sits beside the number, or under it when its longest word wouldn't fit there.
+    androidx.compose.ui.layout.Layout({
         // Trim the font's built-in space above/below the digits, so the number sits centred
         // in the box instead of floating high with an empty band underneath.
         Text(value, style = Type.num.copy(lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
             androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.Both)),
             color = fg, maxLines = 1)
-        Spacer(Modifier.width(10.dp))
         T(label, Type.caption, color = fg.copy(alpha = 0.8f), maxLines = 2)
+    }, Modifier.weight(1f).fillMaxHeight().perch().press(onClick).background(bg, SquircleShape(22.dp)).padding(horizontal = 18.dp, vertical = 16.dp)) { (num, lab), c ->
+        val gap = 10.dp.roundToPx()
+        val free = c.copy(minWidth = 0, minHeight = 0)
+        val n = num.measure(free)
+        // (Asked for, not measured: this also runs while the row works out its height.)
+        val room = c.maxWidth - num.maxIntrinsicWidth(c.maxHeight) - gap
+        val beside = room >= lab.minIntrinsicWidth(c.maxHeight)
+        val l = lab.measure(if (beside) free.copy(maxWidth = room) else free)
+        if (beside) {
+            val h = maxOf(n.height, l.height, c.minHeight)
+            layout(c.maxWidth, h) { n.place(0, (h - n.height) / 2); l.place(n.width + gap, (h - l.height) / 2) }
+        } else {
+            val under = 4.dp.roundToPx()
+            layout(c.maxWidth, maxOf(n.height + under + l.height, c.minHeight)) { n.place(0, 0); l.place(0, n.height + under) }
+        }
     }
 }
 
 @Composable
-fun SearchPill(value: String, onChange: (String) -> Unit, placeholder: String) {
+fun SearchPill(value: String, onChange: (String) -> Unit, placeholder: String, bg: Color = P.cardRaised, fg: Color = P.text, onSearch: () -> Unit = {}) {
     Row(
-        Modifier.perch().fillMaxWidth().background(P.cardRaised, SquircleShape(50)).padding(horizontal = 18.dp, vertical = 15.dp),
+        Modifier.perch().fillMaxWidth().heightIn(min = 54.dp).background(bg, SquircleShape(50)).padding(start = 18.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Outlined.Search, null, tint = P.sub, modifier = Modifier.size(20.dp))
-        Box(Modifier.weight(1f).padding(start = 12.dp)) {
-            if (value.isEmpty()) T(placeholder, Type.body, sub = true, maxLines = 1)
-            BasicTextField(value, onChange, singleLine = true, textStyle = Type.body.copy(color = P.text), modifier = Modifier.fillMaxWidth(),
-                cursorBrush = androidx.compose.ui.graphics.SolidColor(P.text))
+        Icon(Icons.Outlined.Search, null, tint = fg.copy(alpha = 0.6f), modifier = Modifier.size(20.dp))
+        Box(Modifier.weight(1f).padding(start = 12.dp, end = 6.dp)) {
+            if (value.isEmpty()) T(placeholder, Type.body, color = fg.copy(alpha = 0.6f), maxLines = 1)
+            BasicTextField(value, onChange, singleLine = true, textStyle = Type.body.copy(color = fg),
+                modifier = Modifier.fillMaxWidth().semantics { this.contentDescription = placeholder },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onSearch() }),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(fg))
+        }
+        if (value.isNotEmpty()) Box(Modifier.size(40.dp).press({ onChange("") }, Feel.Select, 0.9f), contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.Close, "Clear", tint = fg, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -380,7 +421,7 @@ fun CountdownChip(targetMs: Long, color: Color = P.good) {
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
     val ms = (targetMs - now).coerceAtLeast(0)
     Box(Modifier.background(color.copy(alpha = 0.2f), SquircleShape(8.dp)).padding(horizontal = 6.dp, vertical = 1.dp)) {
-        T("%d:%02d:%02d".format(ms / 3_600_000, (ms % 3_600_000) / 60_000, (ms % 60_000) / 1000), Type.label, color = color)
+        T("%d:%02d:%02d".format(ms / 3_600_000, (ms % 3_600_000) / 60_000, (ms % 60_000) / 1000), Type.label, color = color, maxLines = 1)
     }
 }
 
@@ -547,15 +588,23 @@ fun DayCircles(days: List<com.student.amizoneplus.logic.WeekDay>, selected: Int,
     // The "no classes" bubble opens only when a free day is tapped (tap again to close).
     var bubble by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        // Seven equal columns; the circles give way on narrow screens so they never touch.
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val cell = maxWidth / days.size.coerceAtLeast(1)
+        val dot = (cell - 6.dp).coerceIn(24.dp, 40.dp)
+        // One size for all seven names (and all seven numbers), capped to what fits.
+        val (nameStyle, numStyle) = with(androidx.compose.ui.platform.LocalDensity.current) {
+            Type.caption.copy(fontSize = minOf(13.sp.toDp(), cell * 0.4f).toSp()) to Type.caption.copy(fontSize = minOf(11.sp.toDp(), dot * 0.34f).toSp(), letterSpacing = 0.sp)
+        }
+        Row(Modifier.fillMaxWidth()) {
             days.forEachIndexed { i, d ->
                 val active = i == selected
                 val scale by animateFloatAsState(if (active) (if (d.restDay) 1.16f else 1.08f) else 1f, Motion.spring(), label = "dc")
                 val emojiScale by animateFloatAsState(if (active && d.restDay) 1.22f else 1f, Motion.spring(), label = "de")
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.press({ bubble = if (i == selected && bubble) false else d.restDay; onSelect(i) }, Feel.Select, 0.9f)) {
-                    T(d.label, Type.caption, color = onColor.copy(alpha = 0.75f))
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f).press({ bubble = if (i == selected && bubble) false else d.restDay; onSelect(i) }, Feel.Select, 0.9f)) {
+                    T(d.label, nameStyle, color = onColor.copy(alpha = 0.75f), maxLines = 1)
                     Box(
-                        Modifier.padding(top = 8.dp).size(40.dp).graphicsLayer { scaleX = scale; scaleY = scale }
+                        Modifier.padding(top = 8.dp).size(dot).graphicsLayer { scaleX = scale; scaleY = scale }.clip(CircleShape)
                             .drawBehind {
                                 val r = size.minDimension / 2
                                 when {
@@ -574,21 +623,21 @@ fun DayCircles(days: List<com.student.amizoneplus.logic.WeekDay>, selected: Int,
                                     d.kind == com.student.amizoneplus.logic.WeekDay.Kind.Pending -> drawCircle(Color.White.copy(alpha = 0.55f), r - 1.dp.toPx(), style = Stroke(2.dp.toPx()))
                                     else -> { drawCircle(Color.White.copy(alpha = 0.55f)); drawCircle(Color.White, r - 3.dp.toPx()) }
                                 }
-                            }
-                            .clip(CircleShape),
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         val ink = if (active) Color.White else P.onHero
                         when {
-                            d.restDay -> Text(Quips.freeDayFor(d.epochDay), fontSize = 18.sp,
+                            d.restDay -> Text(Quips.freeDay(d.epochDay).emoji, fontSize = 18.sp,
                                 modifier = Modifier.graphicsLayer { scaleX = emojiScale; scaleY = emojiScale; alpha = if (d.kind == WeekDayFuture && !active) 0.75f else 1f })
                             d.kind == com.student.amizoneplus.logic.WeekDay.Kind.Rate ->
-                                T("${(d.rate * 100).roundToInt()}", Type.caption.copy(fontSize = 11.sp), color = ink)
-                            else -> T("${d.total}", Type.caption.copy(fontSize = 11.sp), color = ink) // classes, not marked yet / ahead
+                                T("${(d.rate * 100).roundToInt()}", numStyle, color = ink, maxLines = 1)
+                            else -> T("${d.total}", numStyle, color = ink, maxLines = 1) // classes, not marked yet / ahead
                         }
                     }
                 }
             }
+        }
         }
 
         // The speech bubble that unfolds from a tapped emoji.
@@ -620,11 +669,10 @@ fun DayCircles(days: List<com.student.amizoneplus.logic.WeekDay>, selected: Int,
                     androidx.compose.animation.AnimatedContent(sel?.epochDay ?: 0L, transitionSpec = {
                         (androidx.compose.animation.fadeIn(tween(220)) + androidx.compose.animation.scaleIn(tween(320, easing = Motion.emphasized), initialScale = 0.6f)) togetherWith
                             androidx.compose.animation.fadeOut(tween(120))
-                    }, label = "bubbleEmoji") { e -> Text(Quips.freeDayFor(e), fontSize = 30.sp) }
+                    }, label = "bubbleEmoji") { e -> Text(Quips.freeDay(e).emoji, fontSize = 30.sp) }
                     Column(Modifier.weight(1f)) {
                         T("No classes scheduled", Type.label, color = Color.White)
-                        val name = if (selected == todayIdx) "Today" else sel?.let { fullDay(it.label) }.orEmpty()
-                        T(if (sel?.kind == WeekDayFuture) "$name is free. Plan something fun." else "$name was a free day. Nothing to count.",
+                        T(sel?.let { Quips.freeDay(it.epochDay).line }.orEmpty(),
                             Type.caption, color = Color.White.copy(alpha = 0.7f))
                     }
                 }
@@ -674,32 +722,37 @@ fun AreaChart(values: List<Float>, modifier: Modifier = Modifier, fill: Color = 
         val pts = interp(from, to, morph.value)
         if (pts.size < 2) return@Canvas
         val w = size.width; val h = size.height
-        val step = w / (pts.size - 1)
+        // Room at both ends for a whole dot.
+        val x0 = CHART_INSET.toPx(); val x9 = w - x0
+        val step = (x9 - x0) / (pts.size - 1)
         fun y(v: Float) = h - (v.coerceIn(0f, 1f) * h * 0.86f) - h * 0.04f
         val line = Path().apply {
-            moveTo(0f, y(pts[0]))
+            moveTo(x0, y(pts[0]))
             for (i in 1 until pts.size) {
-                val x0 = (i - 1) * step; val x1 = i * step
-                cubicTo(x0 + step / 2, y(pts[i - 1]), x1 - step / 2, y(pts[i]), x1, y(pts[i]))
+                val a = x0 + (i - 1) * step; val x1 = x0 + i * step
+                cubicTo(a + step / 2, y(pts[i - 1]), x1 - step / 2, y(pts[i]), x1, y(pts[i]))
             }
         }
-        val area = Path().apply { addPath(line); lineTo(w, h); lineTo(0f, h); close() }
+        val area = Path().apply { addPath(line); lineTo(x9, h); lineTo(x0, h); close() }
         clipRect(right = w * reveal.value) {
             drawPath(area, Brush.verticalGradient(listOf(fill, fill.copy(alpha = 0.55f))))
             drawPath(line, guide, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
-            pts.forEachIndexed { i, v -> if (i % 3 == 0 || i == pts.lastIndex) drawCircle(guide, 3.5.dp.toPx(), Offset(i * step, y(v))) }
+            pts.forEachIndexed { i, v -> if (i % 3 == 0 || i == pts.lastIndex) drawCircle(guide, 3.5.dp.toPx(), Offset(x0 + i * step, y(v))) }
         }
         // Reference lines (e.g. 50%, the target), dashed so they read over the fill.
         lines.forEach { (v, c) ->
             drawLine(c, Offset(0f, y(v)), Offset(w, y(v)), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 5.dp.toPx())))
         }
         highlight?.takeIf { it in pts.indices }?.let { i ->
-            val x = i * step
+            val x = x0 + i * step
             drawLine(guide, Offset(x, 0f), Offset(x, h), 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 6.dp.toPx())), cap = StrokeCap.Round)
             drawCircle(guide, 5.dp.toPx(), Offset(x, y(pts[i])))
         }
     }
 }
+
+/** Space [AreaChart] keeps clear at either end, so the outer dots aren't cut in half. */
+val CHART_INSET = 5.dp
 
 /** Where [AreaChart] draws a value, as a fraction of its height from the top. */
 fun areaChartY(v: Float) = 1f - v.coerceIn(0f, 1f) * 0.86f - 0.04f
@@ -868,9 +921,16 @@ val ClockClass = Color(0xFF9FB7A8)
 /** One class on the [ClockDial]. */
 data class ClockArc(val start: Long, val end: Long, val hot: Boolean, val lab: Boolean = false, val cancelled: Boolean = false)
 
+/** One line of big type that shrinks to the width it has, instead of being cut off or wrapping. */
+@Composable
+fun FitText(text: String, style: TextStyle, color: Color = P.text, modifier: Modifier = Modifier, min: Float = 14f) {
+    androidx.compose.foundation.text.BasicText(text, modifier, style.copy(color = color), maxLines = 1, softWrap = false,
+        autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = min.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp))
+}
+
 /** Segmented toggle with a sliding indicator. */
 @Composable
-fun <V> Segmented(options: List<Pair<V, String>>, value: V, onChange: (V) -> Unit, modifier: Modifier = Modifier, bg: Color = P.cardRaised, active: Color = P.cream) {
+fun <V> Segmented(options: List<Pair<V, String>>, value: V, onChange: (V) -> Unit, modifier: Modifier = Modifier, bg: Color = P.cardRaised, active: Color = P.cream, idle: Color = P.sub) {
     val haptics = LocalHaptics.current
     BoxWithConstraints(modifier.fillMaxWidth().height(52.dp).background(bg, SquircleShape(50)).padding(4.dp)) {
         val segW = maxWidth / options.size
@@ -907,7 +967,7 @@ fun <V> Segmented(options: List<Pair<V, String>>, value: V, onChange: (V) -> Uni
                 Box(
                     Modifier.weight(1f).fillMaxSize().clickable(remember { MutableInteractionSource() }, null) { if (v != value) { haptics.select(); onChange(v) } },
                     contentAlignment = Alignment.Center,
-                ) { Caps(label, if (options.indexOfFirst { it.first == v } == shown) P.onCream else P.sub) }
+                ) { Caps(label, if (options.indexOfFirst { it.first == v } == shown) P.onCream else idle) }
             }
         }
     }
@@ -978,7 +1038,7 @@ fun BigCountdown(targetMs: Long, caption: String) {
     val ms = (targetMs - now).coerceAtLeast(0)
     Column(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         T(caption, Type.caption, sub = true, maxLines = 1)
-        Text("%d:%02d:%02d".format(ms / 3_600_000, (ms % 3_600_000) / 60_000, (ms % 60_000) / 1000),
-            style = Type.hero.copy(fontSize = 96.sp, lineHeight = 96.sp), color = P.text.copy(alpha = 0.10f), maxLines = 1)
+        FitText("%d:%02d:%02d".format(ms / 3_600_000, (ms % 3_600_000) / 60_000, (ms % 60_000) / 1000),
+            Type.hero.copy(fontSize = 96.sp, lineHeight = 96.sp), P.text.copy(alpha = 0.10f))
     }
 }

@@ -100,6 +100,7 @@ import com.student.amizoneplus.ui.kit.T
 import com.student.amizoneplus.ui.kit.Tone
 import com.student.amizoneplus.ui.kit.WeekBars
 import com.student.amizoneplus.ui.kit.press
+import com.student.amizoneplus.ui.kit.progressPill
 import com.student.amizoneplus.ui.shell.HeroPage
 import com.student.amizoneplus.ui.shell.MenuButton
 import com.student.amizoneplus.ui.theme.LocalHaptics
@@ -171,7 +172,7 @@ private fun SubjectList(
                 Spacer(Modifier.size(8.dp))
                 MenuButton()
             }
-            Row(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.padding(top = 18.dp).height(androidx.compose.foundation.layout.IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatTile("${courses.size}", "subjects", P.coralSoft)
                 StatTile("$atRisk", "below $t%", P.coralSoft, onClick = { filter = "at risk" })
             }
@@ -362,24 +363,22 @@ private fun AttendanceTile(
                     }
                     .drawBehind {
                         val h = size.height
-                        drawPath(com.student.amizoneplus.ui.kit.squirclePillPath(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, h)), ink.copy(alpha = 0.16f))
-                        val w = size.width * (shownPct.value / 100f) * grow.value
-                        if (w > 0f) drawPath(com.student.amizoneplus.ui.kit.squirclePillPath(androidx.compose.ui.geometry.Rect(0f, 0f, w.coerceAtLeast(h), h)), fill)
+                        progressPill(shownPct.value / 100f * grow.value, ink.copy(alpha = 0.16f), fill)
                         val tx = size.width * threshold / 100f
                         drawLine(ink.copy(alpha = 0.5f), Offset(tx, -3.dp.toPx()), Offset(tx, h + 3.dp.toPx()), 2.dp.toPx(), StrokeCap.Round)
                     },
             )
             // Fixed width (fits "100%"), so the bar's end doesn't shift as the digits change.
-            Text(if (none && !holding && shownPct.value < 0.5f) "—" else "${(shownPct.value * grow.value).roundToInt()}%",
+            Text(if (none && !holding && shownPct.value < 0.5f) "—" else "${(shownPct.value * grow.value).roundToInt().coerceIn(0, 100)}%",
                 style = Type.numSm.copy(fontSize = androidx.compose.ui.unit.TextUnit(22f, androidx.compose.ui.unit.TextUnitType.Sp)),
                 color = ink, maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.End,
                 modifier = Modifier.padding(start = 6.dp).width(50.dp))
         }
         // The note gives its row to the thickened bar while you're playing with it.
-        T(if (rich && !none) "${c.attended}/${c.held} attended · $note" else note, Type.caption, color = ink.copy(alpha = 0.72f), maxLines = 1, modifier = Modifier
+        com.student.amizoneplus.ui.kit.FitText(if (rich && !none) "${c.attended}/${c.held} attended · $note" else note, Type.caption, ink.copy(alpha = 0.72f), min = 9f, modifier = Modifier
             .layout { m, cons ->
                 val pl = m.measure(cons)
-                layout(pl.width, (pl.height * (1f - hold)).roundToInt().coerceAtLeast(0)) { pl.place(0, 0) }
+                layout(pl.width, (Type.caption.lineHeight.roundToPx() * (1f - hold)).roundToInt().coerceAtLeast(0)) { pl.place(0, 0) }
             }
             .graphicsLayer { alpha = (1f - hold * 1.5f).coerceIn(0f, 1f) })
     }
@@ -489,9 +488,7 @@ private fun ExpandedSubject(
             Box(
                 Modifier.weight(1f).height(14.dp).drawBehind {
                     val h = size.height
-                    drawPath(com.student.amizoneplus.ui.kit.squirclePillPath(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, h)), ink.copy(alpha = 0.16f))
-                    val w = size.width * (p.toFloat() / 100f)
-                    if (w > 0f) drawPath(com.student.amizoneplus.ui.kit.squirclePillPath(androidx.compose.ui.geometry.Rect(0f, 0f, w.coerceAtLeast(h), h)), fill)
+                    progressPill(p.toFloat() / 100f, ink.copy(alpha = 0.16f), fill)
                     val tx = size.width * t / 100f
                     drawLine(ink.copy(alpha = 0.5f), Offset(tx, -4.dp.toPx()), Offset(tx, h + 4.dp.toPx()), 2.dp.toPx(), StrokeCap.Round)
                 },
@@ -510,8 +507,7 @@ private fun ExpandedSubject(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         T("SEMESTER PLAN", Type.title)
-                        T(planLine(basis, hours, plan?.basePlanned) + (plan?.extraHeld?.takeIf { it > 0 }?.let { " · $it extra held so far" } ?: ""),
-                            Type.caption, sub = true, maxLines = 3, modifier = Modifier.padding(top = 4.dp))
+                        T(planLine(basis, hours, plan?.basePlanned), Type.caption, sub = true, maxLines = 2, modifier = Modifier.padding(top = 4.dp))
                     }
                     Stepper(credits ?: 0.0, ::setCredits)
                 }
@@ -540,22 +536,18 @@ private fun ExpandedSubject(
 
 private fun fmt(d: Double) = if (d % 1 == 0.0) d.toInt().toString() else d.toString()
 
-/** How the planned classes were worked out, in one line. */
+/** How the planned classes were worked out: "[L(3) + P(2)] × 15 = 75", or just the weekly count when it isn't from L/T/P. */
 private fun planLine(basis: Pair<Double, com.student.amizoneplus.logic.Basis>?, hours: com.student.amizoneplus.data.CourseHours?, planned: Int?): String {
     if (basis == null || planned == null) return "Set classes per week to plan the semester"
     val (w, how) = basis
-    return when (how) {
-        com.student.amizoneplus.logic.Basis.Structure -> {
-            val h = hours ?: com.student.amizoneplus.data.CourseHours()
-            val parts = if (h.l == 0.0 && h.t > 0) listOfNotNull("T %s ÷ 2".format(fmt(h.t)), if (h.p > 0) "P " + fmt(h.p) else null)
-                else listOfNotNull("L " + fmt(h.l), if (h.t > 0) "T " + fmt(h.t) else null, "P " + fmt(h.p))
-            "%s = %s a week × 15 weeks = %d classes · from Programme Structure".format(parts.joinToString(" + "), fmt(w), planned)
-        }
-        com.student.amizoneplus.logic.Basis.Credits ->
-            "%s a week × 15 weeks = %d classes · L/P not found, using credits".format(fmt(w), planned)
-        com.student.amizoneplus.logic.Basis.Override ->
-            "%s a week × 15 weeks = %d classes · set by you".format(fmt(w), planned)
-    }
+    val h = hours?.takeIf { how == com.student.amizoneplus.logic.Basis.Structure }
+    val parts = if (h == null) emptyList() else listOfNotNull(
+        if (h.l > 0) "L(${fmt(h.l)})" else null,
+        if (h.t > 0) "T(${fmt(h.t)})" + (if (h.l == 0.0) " ÷ 2" else "") else null,
+        if (h.p > 0) "P(${fmt(h.p)})" else null,
+    )
+    val weekly = when (parts.size) { 0 -> fmt(w); 1 -> parts[0]; else -> parts.joinToString(" + ", "[", "]") }
+    return "$weekly × 15 = $planned"
 }
 
 /**
@@ -621,7 +613,7 @@ private fun SemesterOverview(held: List<Course>, t: Int) {
     val skips = held.sumOf { com.student.amizoneplus.logic.canSkip(it.attended, it.held, t) }
     val ranked = held.sortedBy { percent(it.attended, it.held) }
     com.student.amizoneplus.ui.kit.Caps("THIS SEMESTER", P.onHero.copy(alpha = 0.7f), Modifier.padding(top = 22.dp, bottom = 8.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         StatTile("$attended", "of $total classes attended", P.coralSoft)
         StatTile("$skips", "skips left across subjects", P.coralSoft)
     }
@@ -636,9 +628,7 @@ private fun SemesterOverview(held: List<Course>, t: Int) {
                 T("${i + 1}", Type.caption, color = P.onHero.copy(alpha = 0.5f), modifier = Modifier.width(22.dp))
                 T(com.student.amizoneplus.logic.shortCourseName(c.name, 14).replace("OOPS", "OOPs"), Type.label, color = P.onHero, maxLines = 1, modifier = Modifier.weight(1f))
                 Box(Modifier.padding(horizontal = 12.dp).width(120.dp).height(6.dp).drawBehind {
-                    drawPath(com.student.amizoneplus.ui.kit.squirclePillPath(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height)), P.onHero.copy(alpha = 0.12f))
-                    val w = size.width * p / 100f
-                    drawPath(com.student.amizoneplus.ui.kit.squirclePillPath(androidx.compose.ui.geometry.Rect(0f, 0f, w.coerceAtLeast(size.height), size.height)), P.onHero)
+                    progressPill(p / 100f, P.onHero.copy(alpha = 0.12f), P.onHero)
                     val tx = size.width * t / 100f
                     drawLine(P.onHero.copy(alpha = 0.5f), Offset(tx, -3.dp.toPx()), Offset(tx, size.height + 3.dp.toPx()), 2.dp.toPx(), StrokeCap.Round)
                 })

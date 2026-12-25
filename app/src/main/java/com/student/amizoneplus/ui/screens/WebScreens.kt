@@ -107,7 +107,7 @@ private fun SheetHeader(title: String, onClose: () -> Unit) {
 }
 
 @Composable
-private fun WebBar(title: String, host: String, onBack: () -> Unit, onReload: () -> Unit, onClose: () -> Unit) {
+internal fun WebBar(title: String, host: String, onBack: () -> Unit, onReload: () -> Unit, onClose: () -> Unit, action: androidx.compose.ui.graphics.vector.ImageVector = Icons.Outlined.Refresh) {
     Row(
         Modifier.fillMaxWidth().padding(start = L.page, end = L.page, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -118,7 +118,7 @@ private fun WebBar(title: String, host: String, onBack: () -> Unit, onReload: ()
             T(title, Type.title, maxLines = 1)
             T(host, Type.caption, faint = true, maxLines = 1)
         }
-        CircleButton(Icons.Outlined.Refresh, onReload, size = 44.dp)
+        CircleButton(action, onReload, size = 44.dp)
         CircleButton(Icons.Outlined.Close, onClose, size = 44.dp)
     }
 }
@@ -320,4 +320,4 @@ fun WebLoginSheet(username: String?, password: String?, onDone: () -> Unit, onCl
 
 @Composable
 fun Spinner(modifier: Modifier = Modifier) =
-    Box(modifier.fillMaxWidth().padding(top = 40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = P.ink) }
+    Box(modifier.fillMaxWidth().padding(top = 40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = P.skyInk) }

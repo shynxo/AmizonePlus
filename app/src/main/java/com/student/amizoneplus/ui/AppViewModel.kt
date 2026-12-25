@@ -10,7 +10,7 @@ import com.student.amizoneplus.data.Credentials
 import com.student.amizoneplus.data.Repository
 import com.student.amizoneplus.data.Settings
 import com.student.amizoneplus.logic.Badge
-import com.student.amizoneplus.logic.earnedBadges
+import com.student.amizoneplus.logic.badgeShelf
 import com.student.amizoneplus.work.Notifier
 import com.student.amizoneplus.work.RefreshWorker
 import kotlinx.coroutines.Job
@@ -34,7 +34,11 @@ data class UiState(
     val webLoginOpen: Boolean = false,
     val settings: Settings = Settings(),
     val username: String? = null,
-    val celebrate: Badge? = null,
+    val celebrate: List<Badge> = emptyList(), // new badges to show off
+    val earnedBadges: Map<String, Long> = emptyMap(),
+    val clashesDone: Set<String> = emptySet(), // clash banners you've dealt with
+    val intro: Boolean = false, // first install: the tour before the login screen
+    val whatsNew: Boolean = false, // just updated: what changed
 )
 
 /** One-off feedback the UI turns into haptics. */
@@ -57,9 +61,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val settings = storage.loadSettings()
         val creds = storage.loadCredentials()
         if (creds == null) {
-            _state.value = UiState(status = Status.SignedOut, settings = settings)
+            _state.value = UiState(status = Status.SignedOut, settings = settings, intro = storage.seenVersion == 0)
         } else {
-            _state.value = UiState(status = Status.SignedIn, data = storage.loadCache(), settings = settings, username = creds.username)
+            _state.value = UiState(status = Status.SignedIn, data = storage.loadCache(), settings = settings, username = creds.username,
+                clashesDone = storage.clashesDone, earnedBadges = storage.earnedBadges,
+                whatsNew = storage.seenVersion < com.student.amizoneplus.ui.screens.WHATS_NEW_CODE)
+            _state.value.data?.let { checkBadges(it) }
             refresh()
             RefreshWorker.schedule(app)
             com.student.amizoneplus.work.KeepAlive.schedule(app)
@@ -148,24 +155,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun updateSettings(transform: (Settings) -> Settings) {
-        val next = transform(_state.value.settings)
+        val was = _state.value.settings
+        val next = transform(was)
         storage.saveSettings(next)
         _state.update { it.copy(settings = next) }
+        // Dressing up a pet has nothing to do with alerts and reminders.
+        if (next.copy(cat = was.cat, dog = was.dog, pets = was.pets) == was) return
         _state.value.data?.let { d -> viewModelScope.launch { Notifier.process(getApplication(), d, next, storage) } }
     }
 
     private fun checkBadges(d: AmizoneData) {
-        val earned = earnedBadges(d, _state.value.settings.threshold)
-        val seen = storage.seenBadges
-        val fresh = earned.filter { it.id !in seen }
-        if (fresh.isNotEmpty()) {
-            storage.seenBadges = seen + fresh.map { it.id }
-            viewModelScope.launch {
-                kotlinx.coroutines.delay(900)
-                _state.update { it.copy(celebrate = fresh.first()) }
-            }
+        val owned = storage.earnedBadges
+        val now = System.currentTimeMillis()
+        // Rarest first, so the best one leads the celebration.
+        val fresh = badgeShelf(d, _state.value.settings.threshold, owned).filter { !it.earned && it.reached }
+            .map { it.copy(earnedAt = now) }.sortedByDescending { it.tier }
+        val all = owned + fresh.associate { it.id to now }
+        if (fresh.isNotEmpty()) storage.earnedBadges = all
+        _state.update { it.copy(earnedBadges = all) }
+        if (fresh.isNotEmpty()) viewModelScope.launch {
+            kotlinx.coroutines.delay(900)
+            _state.update { it.copy(celebrate = fresh) }
         }
     }
 
-    fun dismissCelebration() = _state.update { it.copy(celebrate = null) }
+    fun clashDone(id: String) {
+        storage.clashesDone = (storage.clashesDone + id).toList().takeLast(40).toSet()
+        _state.update { it.copy(clashesDone = storage.clashesDone) }
+    }
+
+    /** The tour or "what's new" was finished or skipped. */
+    fun introDone() {
+        storage.seenVersion = com.student.amizoneplus.BuildConfig.VERSION_CODE
+        _state.update { it.copy(intro = false, whatsNew = false) }
+    }
+
+    fun showWhatsNew() = _state.update { it.copy(whatsNew = true) }
+
+    fun dismissCelebration() = _state.update { it.copy(celebrate = emptyList()) }
 }

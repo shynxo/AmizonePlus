@@ -57,37 +57,3 @@ fun currentWeek(history: List<ScheduledClass>, schedule: List<ScheduledClass>, n
 /** Consecutive "present" classes, counting back from the most recent marked class. */
 fun presentStreak(history: List<ScheduledClass>): Int =
     history.filter { it.marked() }.sortedByDescending { it.startMs }.takeWhile { it.state == "present" }.size
-
-data class Badge(val id: String, val short: String, val tag: String, val title: String, val detail: String)
-
-fun earnedBadges(data: AmizoneData, threshold: Int): List<Badge> {
-    val out = mutableListOf<Badge>()
-    val att = data.attendance.filter { it.held > 0 }
-    if (att.isNotEmpty() && att.all { percent(it.attended, it.held) >= threshold }) {
-        out += Badge("all-above-$threshold", "$threshold%", "Steady", "All subjects on track", "Every subject is at or above $threshold%.")
-    }
-    val weekAgo = System.currentTimeMillis() - 7L * 86_400_000
-    val lastWeek = data.history.filter { it.marked() && it.startMs >= weekAgo }
-    if (lastWeek.size >= 5 && lastWeek.all { it.state == "present" }) {
-        val wk = Calendar.getInstance().run { "${get(Calendar.YEAR)}w${get(Calendar.WEEK_OF_YEAR)}" }
-        out += Badge("perfect-week-$wk", "7d", "Perfect", "Perfect week", "You attended all ${lastWeek.size} classes in the last 7 days.")
-    }
-    val streak = presentStreak(data.history)
-    for (n in listOf(10, 25, 50)) if (streak >= n) {
-        out += Badge("streak-$n", "$n", "Streak", "$n-class streak", "$streak classes in a row without missing one.")
-    }
-    val cgpa = data.results?.semesters?.lastOrNull()?.cgpa ?: 0.0
-    if (cgpa >= 9) out += Badge("cgpa-9", "%.1f".format(cgpa), "Scholar", "CGPA 9+", "Your CGPA is %.2f.".format(cgpa))
-    else if (cgpa >= 8) out += Badge("cgpa-8", "%.1f".format(cgpa), "Achiever", "CGPA 8+", "Your CGPA is %.2f.".format(cgpa))
-    return out
-}
-
-val ALL_BADGES = listOf(
-    Badge("l1", "75%", "Steady", "All subjects on track", "Every subject at or above your target."),
-    Badge("l2", "7d", "Perfect", "Perfect week", "Attend every class for 7 days."),
-    Badge("l3", "10", "Streak", "10-class streak", "10 classes in a row."),
-    Badge("l4", "25", "Streak", "25-class streak", "25 classes in a row."),
-    Badge("l5", "50", "Streak", "50-class streak", "50 classes in a row."),
-    Badge("l6", "8.0", "Achiever", "CGPA 8+", "Reach a CGPA of 8."),
-    Badge("l7", "9.0", "Scholar", "CGPA 9+", "Reach a CGPA of 9."),
-)

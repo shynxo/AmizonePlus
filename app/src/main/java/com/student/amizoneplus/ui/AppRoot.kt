@@ -39,11 +39,12 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.student.amizoneplus.data.AmizoneClient
-import com.student.amizoneplus.logic.earnedBadges
+import com.student.amizoneplus.logic.badgeShelf
 import com.student.amizoneplus.ui.screens.AuthedWebPage
 import com.student.amizoneplus.ui.screens.BadgeGallery
 import com.student.amizoneplus.ui.screens.Celebration
-import com.student.amizoneplus.ui.screens.LmsScreen
+import com.student.amizoneplus.ui.screens.StudyScreen
+import com.student.amizoneplus.ui.screens.StudySource
 import com.student.amizoneplus.ui.screens.LoginScreen
 import com.student.amizoneplus.ui.screens.MoreScreen
 import com.student.amizoneplus.ui.screens.QuickMenuOverlay
@@ -83,10 +84,20 @@ fun AppRoot(vm: AppViewModel) {
             }
         }
 
+        // Before you're signed in the top of the screen is always a bright colour: dark icons.
+        val window = androidx.activity.compose.LocalActivity.current?.window
+        if (s.status == Status.SignedOut) androidx.compose.runtime.SideEffect {
+            window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view).isAppearanceLightStatusBars = true }
+        }
         Box(Modifier.fillMaxSize().background(P.canvas)) {
             when (s.status) {
-                Status.Booting -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = P.ink) }
-                Status.SignedOut -> LoginScreen(vm, s.error)
+                Status.Booting -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = P.skyInk) }
+                // The first-install tour hands over to the login screen: same colour, same cat.
+                Status.SignedOut -> AnimatedContent(s.intro, transitionSpec = {
+                    (fadeIn(tween(420, 60)) + slideInVertically(tween(620, easing = Motion.emphasized)) { it / 14 }) togetherWith fadeOut(tween(300))
+                }, label = "intro") { intro ->
+                    if (intro) com.student.amizoneplus.ui.screens.Onboarding(vm::introDone) else LoginScreen(vm, s.error)
+                }
                 Status.SignedIn -> Main(vm, s)
             }
             if (s.webLoginOpen) {
@@ -102,11 +113,18 @@ private fun Main(vm: AppViewModel, s: UiState) {
     val scope = rememberCoroutineScope()
     val haptics = LocalHaptics.current
     var route by remember { mutableStateOf(Route.Today) }
-    var lmsFocus by remember { mutableStateOf<String?>(null) }
+    var studyFocus by remember { mutableStateOf<String?>(null) } // a course code to open on the Study tab
+    var study by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(StudySource.Lms) }
+    val nexacad = remember { com.student.amizoneplus.ui.screens.NexacadState() }
+    var file by remember { mutableStateOf<String?>(null) } // a Nexacad file being read
+    var lastFile by remember { mutableStateOf<String?>(null) }
     var web by remember { mutableStateOf<Pair<String, String>?>(null) }
     var gallery by remember { mutableStateOf(false) }
+    var studio by remember { mutableStateOf<com.student.amizoneplus.ui.pets.Species?>(null) } // the pet being dressed up
+    var lastStudio by remember { mutableStateOf(com.student.amizoneplus.ui.pets.Species.Cat) }
     var scheduleFocus by remember { mutableStateOf<String?>(null) }
-    var resultsFocus by remember { mutableStateOf(false) }
+    var results by remember { mutableStateOf(false) }
+    var resultsAt by remember { mutableStateOf<Int?>(null) } // the semester to open at; null = the latest
     var lastWeb by remember { mutableStateOf<Pair<String, String>?>(null) }
     val hazeState = rememberHazeState()
     // The pets live across the whole app; this is their world.
@@ -177,6 +195,12 @@ private fun Main(vm: AppViewModel, s: UiState) {
         else { { ErrorBanner(err, if (s.needsWebLogin) "Sign in →" else "Retry") { if (s.needsWebLogin) vm.openWebLogin() else vm.refresh(true) } } }
     }
 
+    // Pets hit the books while you're in class.
+    pets.inClass = remember(s.data, route) {
+        val now = System.currentTimeMillis()
+        s.data?.schedule.orEmpty().any { now in it.startMs until it.endMs }
+    }
+
     pets.switchTab = { r -> go(r) }
 
     // Updates from GitHub Releases: checked quietly on launch (every few hours at most),
@@ -213,14 +237,16 @@ private fun Main(vm: AppViewModel, s: UiState) {
     ) {
         Box(Modifier.fillMaxSize()) {
           // Everything here (screens + status bar + nav) is what the quick menu blurs.
-          Box(Modifier.fillMaxSize().hazeSource(menuHaze)) {
+          // (Not over Nexacad's page: re-capturing it on every frame is what made it scroll badly.)
+          val onWeb = route == Route.Study && study == StudySource.Nexacad && !aboutShown
+          Box(Modifier.fillMaxSize().then(if (onWeb && !menuMounted) Modifier else Modifier.hazeSource(menuHaze))) {
             // Everything under the nav is a blur source for the nav's progressive blur.
-            Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
+            Box(Modifier.fillMaxSize().then(if (onWeb) Modifier else Modifier.hazeSource(hazeState))) {
                 // Swipe left / right on any free space to move between tabs. Rows that scroll
                 // sideways (day chips, the Timetable/Exams toggle, the nav) keep their own swipes.
                 val swipe = remember { Animatable(0f) }
                 val routeNow by androidx.compose.runtime.rememberUpdatedState(route)
-                val swipeEnabled = !menuMounted && web == null && !gallery && !aboutShown
+                val swipeEnabled = !menuMounted && web == null && file == null && !gallery && !results && studio == null && !aboutShown
                 Box(Modifier.fillMaxSize()
                     .pointerInput(swipeEnabled) {
                         if (!swipeEnabled) return@pointerInput
@@ -265,9 +291,9 @@ private fun Main(vm: AppViewModel, s: UiState) {
                     ) { r ->
                         CompositionLocalProvider(com.student.amizoneplus.ui.pets.LocalPetRoute provides r) {
                         when (r) {
-                            Route.Today -> TodayScreen(s, ::go, { vm.refresh(true) }, { gallery = true }, banner, vm::emailPassword) { rect -> openAbout(rect) }
-                            Route.Subjects -> SubjectsScreen(s, { vm.refresh(true) }, { code -> lmsFocus = code; go(Route.Lms) }, vm::updateSettings, banner)
-                            Route.Lms -> LmsScreen(vm, s, lmsFocus, { lmsFocus = null }, openWeb)
+                            Route.Today -> TodayScreen(s, ::go, { vm.refresh(true) }, { gallery = true }, banner, vm::emailPassword, vm::clashDone) { rect -> openAbout(rect) }
+                            Route.Subjects -> SubjectsScreen(s, { vm.refresh(true) }, { code -> studyFocus = code; go(Route.Study) }, vm::updateSettings, banner)
+                            Route.Study -> StudyScreen(vm, s, study, { study = it }, nexacad, { file = it }, studyFocus, { studyFocus = null }, openWeb)
                             Route.Schedule -> ScheduleScreen(s, { vm.refresh(true) }, banner, scheduleFocus) { scheduleFocus = null }
                             Route.More -> Unit // shown as an overlay (below)
                         }
@@ -276,31 +302,33 @@ private fun Main(vm: AppViewModel, s: UiState) {
                 }
                 if (aboutShown) AboutReveal({ reveal.value }, aboutOrigin) {
                     CompositionLocalProvider(com.student.amizoneplus.ui.pets.LocalPetRoute provides Route.More) {
-                        MoreScreen(s, { vm.refresh(true) }, vm::updateSettings, { gallery = true }, openWeb, vm::signOut, banner, resultsFocus, { resultsFocus = false }, checkUpdates, vm::emailPassword, onClose = { closeAbout() })
+                        MoreScreen(s, { vm.refresh(true) }, vm::updateSettings, { gallery = true }, openWeb, vm::signOut, banner, { resultsAt = it; results = true }, vm::showWhatsNew, checkUpdates, vm::emailPassword, onClose = { closeAbout() }, onPet = { studio = it; lastStudio = it })
                     }
                 }
             }
-            com.student.amizoneplus.ui.shell.StatusBlur(hazeState)
-            com.student.amizoneplus.ui.shell.BottomNav(if (aboutOpen) Route.More else route, ::go, hazeState, onBack = { closeAbout() },
+            if (!onWeb) com.student.amizoneplus.ui.shell.StatusBlur(hazeState)
+            com.student.amizoneplus.ui.shell.BottomNav(if (aboutOpen) Route.More else route, ::go, hazeState, onBack = { closeAbout() }, plain = onWeb,
                 railRight = s.settings.railRight, onFlipRail = { vm.updateSettings { it.copy(railRight = !it.railRight) } })
           }
             // Pets roam above the screens and the nav (so they can be carried onto a tab).
-            com.student.amizoneplus.ui.pets.PetLayer(pets, s.settings.pets, active = !menuMounted && web == null && !gallery && s.celebrate == null)
+            com.student.amizoneplus.ui.pets.PetLayer(pets, s.settings, active = !menuMounted && web == null && file == null && !gallery && studio == null && s.celebrate.isEmpty() && !s.whatsNew)
 
             if (menuMounted) QuickMenuOverlay(menuOpen, { z.value }, menuAnchor, menuHaze, { closeMenu() }) { path, title ->
                 // Sections the app already shows natively open in the app's own UI.
                 when (path.lowercase()) {
                     "/examination/examschedule" -> { scheduleFocus = "exams"; go(Route.Schedule) }
                     "/timetable/home" -> { scheduleFocus = "classes"; go(Route.Schedule) }
-                    "/examination/examination" -> { resultsFocus = true; go(Route.More) }
+                    "/examination/examination" -> { resultsAt = null; results = true }
                     else -> web = (AmizoneClient.BASE + path) to title
                 }
             }
 
             // Status-bar icons: light over the dark home, dark over bright hero colours.
-            val window = (androidx.compose.ui.platform.LocalContext.current as? android.app.Activity)?.window
+            val window = androidx.activity.compose.LocalActivity.current?.window
             val view = androidx.compose.ui.platform.LocalView.current
-            val lightBars = if (route == Route.Today && !aboutOpen) !P.cur.dark else true
+            val shown = if (aboutOpen) Route.More else route
+            val overlay = web != null || file != null || gallery || results || studio != null || s.whatsNew || s.celebrate.isNotEmpty()
+            val lightBars = if (if (web != null || file != null) true else if (overlay) com.student.amizoneplus.ui.shell.overlayDark.value else shown == Route.Today || com.student.amizoneplus.ui.shell.heroScrolledAway[shown] == true) !P.cur.dark else true
             androidx.compose.runtime.SideEffect {
                 window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view).isAppearanceLightStatusBars = lightBars }
             }
@@ -310,9 +338,26 @@ private fun Main(vm: AppViewModel, s: UiState) {
                 web?.let { lastWeb = it }
                 lastWeb?.let { (url, title) -> androidx.compose.runtime.key(url) { AuthedWebPage(url, title, vm::relogin) { web = null } } }
             }
-            if (gallery) BadgeGallery(s.data?.let { earnedBadges(it, s.settings.threshold) }.orEmpty()) { gallery = false }
-            s.celebrate?.let { Celebration(it, vm::dismissCelebration) }
-            update?.let { r ->
+            AnimatedVisibility(file != null, enter = slideInVertically(tween(380, easing = Motion.emphasized)) { it } + fadeIn(), exit = slideOutVertically(tween(260)) { it } + fadeOut()) {
+                file?.let { lastFile = it }
+                lastFile?.let { url -> androidx.compose.runtime.key(url) { com.student.amizoneplus.ui.screens.DriveFile(url) { file = null } } }
+            }
+            AnimatedVisibility(studio != null, enter = slideInVertically(tween(420, easing = Motion.emphasized)) { it } + fadeIn(tween(200)), exit = slideOutVertically(tween(280, easing = Motion.standard)) { it } + fadeOut(tween(260))) {
+                com.student.amizoneplus.ui.screens.PetStudio(s.settings, lastStudio, vm::updateSettings) { haptics.collapse(); studio = null }
+            }
+            AnimatedVisibility(results, enter = slideInVertically(tween(420, easing = Motion.emphasized)) { it } + fadeIn(tween(200)), exit = slideOutVertically(tween(280, easing = Motion.standard)) { it } + fadeOut(tween(260))) {
+                com.student.amizoneplus.ui.screens.ResultsScreen(s, resultsAt, { vm.refresh(true) }) { haptics.collapse(); results = false }
+            }
+            AnimatedVisibility(gallery, enter = slideInVertically(tween(420, easing = Motion.emphasized)) { it } + fadeIn(tween(200)), exit = slideOutVertically(tween(280, easing = Motion.standard)) { it } + fadeOut(tween(260))) {
+                val shelf = remember(s.data, s.settings.threshold, s.earnedBadges) { badgeShelf(s.data, s.settings.threshold, s.earnedBadges) }
+                BadgeGallery(shelf) { gallery = false }
+            }
+            AnimatedVisibility(s.whatsNew, enter = slideInVertically(tween(520, easing = Motion.emphasized)) { it } + fadeIn(tween(200)), exit = slideOutVertically(tween(420, easing = Motion.standard)) { it } + fadeOut(tween(380))) {
+                com.student.amizoneplus.ui.screens.WhatsNew(s.settings, vm::introDone)
+            }
+            // (New badges wait until you've seen what's new.)
+            if (s.celebrate.isNotEmpty() && !s.whatsNew) Celebration(s.celebrate, vm::dismissCelebration) { vm.dismissCelebration(); gallery = true }
+            update?.takeIf { !s.whatsNew }?.let { r ->
                 com.student.amizoneplus.ui.screens.UpdateSheet(r) {
                     com.student.amizoneplus.data.Updater.snooze(ctx, r.version); update = null
                 }

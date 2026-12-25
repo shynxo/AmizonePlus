@@ -202,10 +202,14 @@ object Parsers {
         val doc = Jsoup.parse(html)
         val front = doc.selectFirst("#lblNameIDCardFront1") ?: throw AmizoneException.Parse("ID card not found")
         val parts = front.html().split(BR).map { htmlText(it) }.filter { it.isNotEmpty() }
-        val backText = clean(doc.selectFirst("#lblInfoIDCardBack1")?.text() ?: html)
-        val enrollment = Regex("enrol+ment\\s*no\\.?\\s*:\\s*([A-Za-z0-9]+)", RegexOption.IGNORE_CASE).find(backText)?.groupValues?.get(1).orEmpty()
+        val enrollment = enrollmentNo(doc.selectFirst("#lblInfoIDCardBack1")?.html() ?: html)
         return Profile(parts.getOrElse(0) { "" }, parts.getOrElse(1) { "" }, parts.getOrElse(2) { "" }, enrollment)
     }
+
+    /** "Enrollment No. A0000000000", as the ID card and the top of the Results page show it. Empty if not found. */
+    fun enrollmentNo(html: String): String =
+        Regex("enrol+ment\\s*no\\.?\\s*:?\\s*([A-Za-z]{0,3}\\d[A-Za-z0-9]{5,})", RegexOption.IGNORE_CASE)
+            .find(clean(Jsoup.parse(html).text()))?.groupValues?.get(1).orEmpty()
 
     /** Name from the header of any logged-in page, e.g. <span class="user-info"><small>Welcome,</small> JOHN DOE</span>. */
     fun headerName(html: String): String {
@@ -228,15 +232,22 @@ object Parsers {
         val semRows = doc.select("tr").filter { cell(it, "SGPA") != null }
         if (courseRows.isEmpty() && semRows.isEmpty()) throw AmizoneException.Parse("No results found")
         return Results(
-            courses = courseRows.map {
-                CourseResult(cellText(it, "Course Code"), cellText(it, "Course Title"), cellText(it, "Go"),
-                    num(cellText(it, "GP")), num(cellText(it, "ACU")), num(cellText(it, "Max Total")))
-            },
+            courses = courseRows.map(::courseResult),
+            latest = doc.select("select option[selected]").map { it.attr("value").trim() }.firstOrNull { v -> v.isNotEmpty() && v.all { it.isDigit() } }.orEmpty(),
             semesters = semRows.map {
                 SemesterResult(cellText(it, "Semester"), num(cellText(it, "SGPA")), num(cellText(it, "CGPA")), cellText(it, "Back Papers"))
             },
         )
     }
+
+    private fun courseResult(row: Element) = CourseResult(
+        cellText(row, "Course Code"), cellText(row, "Course Title"), cellText(row, "Go"),
+        num(cellText(row, "GP")), num(cellText(row, "ACU")), num(cellText(row, "Max Total")), cellText(row, "PublishDate"),
+    )
+
+    /** The subjects of one semester, from the piece of page Amizone's semester picker loads. */
+    fun semesterCourses(html: String): List<CourseResult> =
+        Jsoup.parse(html).select("tr").filter { cell(it, "Course Code") != null && cell(it, "Go") != null }.map(::courseResult)
 
     /* ---------- Document downloads ---------- */
 

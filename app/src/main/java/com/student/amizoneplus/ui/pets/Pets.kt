@@ -63,7 +63,18 @@ enum class Species { Cat, Dog }
 enum class Act {
     Idle, Walk, Run, Sit, Groom, Loaf, Sleep, Knead, Stretch, Yawn, Meow, Crouch, Air, Hang, Held,
     Bark, Scratch, Lie, Belly, Dig, Sniff, Bow, Zoomies, Spin, Wag, Happy, Startle, Away,
+    // both
+    Wave, Dance, Box, Eat, Study, Read, Phone, Curl, Sneeze,
+    // cat / dog only
+    Yarn, Beg, Howl, Shake, Chew, Dead, Fetch,
 }
+
+/** Tricks you can ask for on the customise page, per species. */
+fun tricksFor(s: Species): List<Pair<Act, String>> =
+    listOf(Act.Wave to "Wave", Act.Dance to "Dance", Act.Eat to "Snack", Act.Box to "Box") +
+        (if (s == Species.Cat) listOf(Act.Yarn to "Yarn", Act.Groom to "Groom", Act.Belly to "Belly up")
+        else listOf(Act.Beg to "Beg", Act.Fetch to "Fetch", Act.Howl to "Howl", Act.Dead to "Play dead", Act.Chew to "Bone")) +
+        listOf(Act.Study to "Study", Act.Phone to "Doomscroll", Act.Read to "Read", Act.Curl to "Nap", Act.Zoomies to "Zoomies")
 
 private fun rnd(a: Float, b: Float) = a + Random.nextFloat() * (b - a)
 private fun chance(p: Float) = Random.nextFloat() < p
@@ -107,35 +118,23 @@ class Pet(val species: Species, startRoute: Route) {
     var beats = 0
     var beatT = 0f
     var placed = false
+    var lastFun: Act? = null       // so the same trick doesn't come up twice in a row
+    var taps = 0
+    var tapAt = 0f                 // seconds since the last tap
 
-    val pal get() = if (species == Species.Cat) PetSprites.CAT_PALETTE else PetSprites.DOG_PALETTE
-    val frames get() = if (species == Species.Cat) PetSprites.CAT else PetSprites.DOG
-}
-
-/** Decoded sprite pixels, cached per frame. */
-private class Art(val xs: IntArray, val ys: IntArray, val colors: IntArray)
-
-private val artCache = HashMap<String, Art>()
-
-private fun art(pet: Pet, name: String): Art {
-    val key = pet.species.name + ":" + name
-    return artCache.getOrPut(key) {
-        val rows = pet.frames[name] ?: pet.frames.getValue("idle0")
-        val xs = ArrayList<Int>(); val ys = ArrayList<Int>(); val cs = ArrayList<Int>()
-        rows.forEachIndexed { y, line ->
-            line.forEachIndexed { x, c -> if (c != '.') { xs += x; ys += y; cs += pet.pal[c] ?: 0xFFFF00FF.toInt() } }
-        }
-        Art(xs.toIntArray(), ys.toIntArray(), cs.toIntArray())
-    }
+    /** Name, coat, accessories, size and energy, from settings. */
+    var look by mutableStateOf(com.student.amizoneplus.data.PetLook())
+    /** One sprite pixel in dp. */
+    val dot get() = PetSprites.FINE * when (look.size) { 0 -> 1.15f; 2 -> 1.8f; else -> 1.4f }
 }
 
 /* ═══════════════════════════════ Engine ═══════════════════════════════ */
 
 class PetEngine(private val world: PetWorld, private val haptics: Haptics) {
     private val d get() = world.density
-    private val px get() = 1.4f * d                        // one sprite pixel
-    val spriteW get() = PetSprites.W * px
-    val spriteH get() = PetSprites.H * px
+    fun px(p: Pet) = p.dot * d                             // one sprite pixel
+    private fun w(p: Pet) = PetSprites.W * px(p)
+    private fun h(p: Pet) = PetSprites.H * px(p)
     private val g get() = 2600f * d
     private var visitT = 8f
     private var lastRoute: Route? = null
@@ -146,16 +145,70 @@ class PetEngine(private val world: PetWorld, private val haptics: Haptics) {
     fun tap(p: Pet) {
         if (p.held) return
         haptics.select()
+        p.taps = if (p.tapAt < 1.6f) p.taps + 1 else 1
+        p.tapAt = 0f
+        val cat = p.species == Species.Cat
+        val name = p.look.name.trim()
         when {
-            p.act == Act.Sleep -> { bubble(p, "!"); start(p, Act.Startle, 0.5f) }
-            p.species == Species.Cat -> {
-                hearts(p, 3); bubble(p, listOf("prrr", "mrrp?", "meow!", "♥").random())
-                if (grounded(p)) start(p, Act.Happy, 1.4f)
+            p.act == Act.Sleep || p.act == Act.Curl -> { bubble(p, if (cat) "5 more min" else "!"); start(p, Act.Startle, 0.5f) }
+            p.taps == 3 && grounded(p) -> { hearts(p, 4); perform(p, Act.Dance) }
+            p.taps >= 6 && grounded(p) -> {
+                p.taps = 0
+                if (cat) { bubble(p, "ok ENOUGH"); walkTo(p, if (p.x < world.width / 2) world.width * 0.9f else world.width * 0.1f, run = true) }
+                else { bubble(p, "MORE!!"); perform(p, Act.Zoomies) }
             }
             else -> {
-                hearts(p, 3); bubble(p, listOf("woof!", "arf!", "♥").random())
-                if (grounded(p)) { leap(p, 0f, -380f * d); p.then = { start(p, Act.Wag, 1.6f) } }
+                hearts(p, 3)
+                val hello = if (name.isNotEmpty() && chance(0.3f)) "i'm $name!" else null
+                bubble(p, hello ?: (if (cat) listOf("prrr", "mrrp?", "meow!", "♥", "pspsps") else listOf("woof!", "arf!", "♥", "hooman!!")).random())
+                if (grounded(p)) when {
+                    hello != null -> start(p, Act.Wave, 1.6f)
+                    cat -> start(p, if (chance(0.3f)) Act.Belly else Act.Happy, 1.5f)
+                    chance(0.3f) -> start(p, Act.Beg, 1.8f)
+                    else -> { leap(p, 0f, -380f * d); p.then = { start(p, Act.Wag, 1.6f) } }
+                }
             }
+        }
+    }
+
+    /** Does a trick right now (also used by the customise page's buttons). */
+    fun perform(p: Pet, act: Act) {
+        if (p.held || !grounded(p)) return
+        p.then = null; p.free = false; p.leaving = false
+        val cat = p.species == Species.Cat
+        when (act) {
+            Act.Wave -> { start(p, act, 2f); bubble(p, listOf("hi!", "heyy", "hello!!").random()) }
+            Act.Dance -> { start(p, act, rnd(2.8f, 4.2f)); p.then = { start(p, Act.Happy, 0.9f); hearts(p, 2) } }
+            Act.Box -> { start(p, act, rnd(4.5f, 6f)); p.squash = 1f; p.beats = 1 }
+            Act.Eat -> { start(p, act, rnd(2.8f, 4f)); p.then = { bubble(p, listOf("nom.", "10/10", "seconds?").random()); start(p, if (cat) Act.Groom else Act.Wag, 1.6f) } }
+            Act.Study -> { start(p, act, rnd(5f, 9f)); bubble(p, listOf("viva prep", "due when??", "ctrl+z ctrl+z", "75% loading").random())
+                p.then = { if (chance(0.5f)) { start(p, if (cat) Act.Loaf else Act.Lie, 1f); p.then = { start(p, Act.Sleep, rnd(5f, 8f)) } } else start(p, Act.Yawn, 1.3f) } }
+            Act.Read -> { start(p, act, rnd(4f, 7f)); if (chance(0.5f)) bubble(p, listOf("hmm.", "not in syllabus", "plot twist!").random()) }
+            Act.Phone -> { start(p, act, rnd(4f, 7f)); bubble(p, listOf("1 more reel", "lol", "seen at 2am", "brb 3 hrs").random()) }
+            Act.Curl -> { start(p, act, rnd(7f, 13f)); p.then = { start(p, if (cat) Act.Stretch else Act.Shake, 1.1f) } }
+            Act.Sneeze -> { start(p, act, 1.1f); p.beats = 1 }
+            Act.Yarn -> { start(p, act, rnd(2.5f, 4f)); p.then = { start(p, Act.Crouch, 0.5f); p.then = { leap(p, p.facing * 170f * d, -400f * d) } } }
+            Act.Beg -> { start(p, act, rnd(2f, 3.2f)); bubble(p, listOf("pls", "treat?", "🥺").random()) }
+            Act.Howl -> { start(p, act, 2.4f); p.beats = 1 }
+            Act.Shake -> start(p, act, 1.1f)
+            Act.Chew -> start(p, act, rnd(3f, 5f))
+            Act.Dead -> { start(p, act, 2.6f); bubble(p, "x_x"); p.then = { bubble(p, "jk!"); start(p, Act.Wag, 1.4f) } }
+            Act.Fetch -> {
+                bubble(p, "BALL!!")
+                val home = p.x
+                walkTo(p, if (p.x < world.width / 2) world.width * 0.88f else world.width * 0.12f, run = true)
+                p.then = {
+                    walkTo(p, home, run = true); p.act = Act.Fetch
+                    p.then = { bubble(p, listOf("again!", "throw it", "again again").random()); start(p, Act.Wag, 1.8f) }
+                }
+            }
+            Act.Zoomies -> {
+                p.beats = Random.nextInt(2, 5)
+                val n = p.beats
+                walkTo(p, if (p.x < world.width / 2) world.width * 0.9f else world.width * 0.1f, run = true)
+                p.act = Act.Zoomies; p.beats = n
+            }
+            else -> start(p, act, 2.4f)
         }
     }
 
@@ -175,7 +228,7 @@ class PetEngine(private val world: PetWorld, private val haptics: Haptics) {
     fun release(p: Pet, vx: Float, vy: Float) {
         p.held = false
         p.topAnchored = false
-        p.y += spriteH * 0.92f // grip → feet
+        p.y += h(p) * 0.92f // grip → feet
         p.tilt = 0f
         val lim = 2600f * d
         startAir(p, vx.coerceIn(-lim, lim), vy.coerceIn(-lim, lim))
@@ -200,6 +253,7 @@ class PetEngine(private val world: PetWorld, private val haptics: Haptics) {
         }
         for (p in world.pets) {
             if (!p.placed) place(p)
+            p.tapAt += dt
             if (p.held) { stepHeld(p, dt); continue }
             if (p.route != route) continue
             stepPet(p, dt)
@@ -216,7 +270,7 @@ class PetEngine(private val world: PetWorld, private val haptics: Haptics) {
 
     private fun place(p: Pet) {
         p.placed = true
-        p.x = world.width * (if (p.species == Species.Cat) rnd(0.2f, 0.4f) else rnd(0.6f, 0.8f))
+        p.x = if (world.stage) world.width * rnd(0.46f, 0.54f) else world.width * (if (p.species == Species.Cat) rnd(0.2f, 0.4f) else rnd(0.6f, 0.8f))
         p.y = world.floor()
         p.facing = if (chance(0.5f)) 1f else -1f
         start(p, Act.Idle, rnd(1f, 2f))
@@ -225,7 +279,7 @@ class PetEngine(private val world: PetWorld, private val haptics: Haptics) {
     private fun arrive(p: Pet) {
         p.route = world.route
         val left = chance(0.5f)
-        p.x = if (left) -spriteW else world.width + spriteW
+        p.x = if (left) -w(p) else world.width + w(p)
         p.y = world.floor(); p.perch = null; p.topAnchored = false; p.leaving = false
         p.facing = if (left) 1f else -1f
         walkTo(p, world.width * rnd(0.25f, 0.75f), run = chance(0.4f), free = true)
@@ -288,7 +342,15 @@ class PetEngine(private val world: PetWorld, private val haptics: Haptics) {
         when (p.act) {
             Act.Air -> stepAir(p, dt)
             Act.Hang -> stepHang(p, dt)
-            Act.Walk, Act.Run, Act.Sniff, Act.Zoomies -> stepWalk(p, dt)
+            Act.Walk, Act.Run, Act.Sniff, Act.Zoomies, Act.Fetch -> stepWalk(p, dt)
+            Act.Dance -> { beat(p, dt, 0.38f) { note(p) }; timed(p) }
+            Act.Eat -> { beat(p, dt, 0.22f) { crumb(p) }; timed(p) }
+            Act.Chew -> { beat(p, dt, 1.4f) { bubble(p, listOf("nom", "nom nom", "crunch").random()) }; timed(p) }
+            Act.Shake -> { beat(p, dt, 0.05f) { drop(p, rnd(-1f, 1f)) }; timed(p) }
+            Act.Box -> { if (p.beats > 0 && p.t > 1.3f) { p.beats = 0; bubble(p, listOf("boo!", "if i fits", "mine now").random()); haptics.tick() }; timed(p) }
+            Act.Sneeze -> { if (p.beats > 0 && p.t > 0.55f) { p.beats = 0; bubble(p, "achoo!"); repeat(5) { drop(p, p.facing) } }; timed(p) }
+            Act.Howl -> { if (p.beats > 0 && p.t > 0.5f) { p.beats = 0; bubble(p, "awoooo") }; timed(p) }
+            Act.Curl -> { beat(p, dt, 1.3f) { zed(p) }; timed(p) }
             Act.Spin -> { if ((p.anim / 0.16f).toInt() % 2 == 0) p.facing = 1f else p.facing = -1f; timed(p) }
             Act.Dig -> {
                 p.beatT -= dt
@@ -318,14 +380,19 @@ class PetEngine(private val world: PetWorld, private val haptics: Haptics) {
         p.frame = frameFor(p)
     }
 
+    private inline fun beat(p: Pet, dt: Float, every: Float, act: () -> Unit) {
+        p.beatT -= dt
+        if (p.beatT <= 0f) { p.beatT = every; act() }
+    }
+
     private fun timed(p: Pet) { if (p.t >= p.dur) { val n = p.then; p.then = null; if (n != null) n() else think(p) } }
 
     private fun stepWalk(p: Pet, dt: Float) {
         val speed = d * when (p.act) {
-            Act.Run, Act.Zoomies -> if (p.species == Species.Cat) 130f else 150f
+            Act.Run, Act.Zoomies, Act.Fetch -> if (p.species == Species.Cat) 130f else 150f
             Act.Sniff -> 18f
             else -> if (p.species == Species.Cat) 36f else 42f
-        }
+        } * when (p.look.energy) { 0 -> 0.8f; 2 -> 1.25f; else -> 1f }
         val dir = when { p.targetX > p.x + 1f -> 1f; p.targetX < p.x - 1f -> -1f; else -> 0f }
         if (dir != 0f) p.facing = dir
         var nx = p.x + dir * speed * dt
@@ -335,7 +402,7 @@ class PetEngine(private val world: PetWorld, private val haptics: Haptics) {
         p.x = nx
         p.perch?.let { p.relX = nx - it.rect.left }
         // left the screen: off to another tab
-        if (p.leaving && (p.x < -spriteW || p.x > world.width + spriteW)) {
+        if (p.leaving && (p.x < -w(p) || p.x > world.width + w(p))) {
             val others = Route.entries.filter { it != world.route }
             p.route = others.random()
             p.leaving = false; p.free = false
@@ -369,8 +436,8 @@ class PetEngine(private val world: PetWorld, private val haptics: Haptics) {
         val ny = p.y + p.vy * dt + 0.5f * g * dt * dt
         p.vy += g * dt
         var nx = p.x + p.vx * dt
-        if (nx < 6f * d) { nx = 6f * d; p.vx = abs(p.vx) * 0.35f }
-        if (nx > world.width - 6f * d) { nx = world.width - 6f * d; p.vx = -abs(p.vx) * 0.35f }
+        if (nx < w(p) / 2) { nx = w(p) / 2; p.vx = abs(p.vx) * 0.35f }
+        if (nx > world.width - w(p) / 2) { nx = world.width - w(p) / 2; p.vx = -abs(p.vx) * 0.35f }
         if (p.vx != 0f) p.facing = if (p.vx > 0) 1f else -1f
         p.tilt = (p.vy / (90f * d)).coerceIn(-12f, 12f) * p.facing
         if (p.vy > 0f) {
@@ -415,7 +482,7 @@ class PetEngine(private val world: PetWorld, private val haptics: Haptics) {
     private fun drop(p: Pet) {
         p.topAnchored = false
         p.hangAt = null
-        p.y += spriteH * 0.92f
+        p.y += h(p) * 0.92f
         startAir(p, 0f, 0f)
     }
 
@@ -427,7 +494,9 @@ class PetEngine(private val world: PetWorld, private val haptics: Haptics) {
     /* ── starting things ── */
 
     private fun start(p: Pet, act: Act, dur: Float) {
-        p.act = act; p.t = 0f; p.dur = dur; p.anim = 0f; p.beatT = 0f
+        // Sleepy pets linger over everything; chaotic ones can't sit still.
+        val pace = if (dur < 2f || dur > 90f) 1f else when (p.look.energy) { 0 -> 1.35f; 2 -> 0.7f; else -> 1f }
+        p.act = act; p.t = 0f; p.dur = dur * pace; p.anim = 0f; p.beatT = 0f
         if (act != Act.Hang) p.topAnchored = false
     }
 
@@ -446,7 +515,7 @@ class PetEngine(private val world: PetWorld, private val haptics: Haptics) {
     private fun bounds(p: Pet): Pair<Float, Float> {
         val pr = p.perch
         return if (pr != null) (pr.rect.left + 8f * d) to (pr.rect.right - 8f * d)
-        else (12f * d) to (world.width - 12f * d)
+        else (w(p) / 2 + 3f * d).let { it to (world.width - it) } // the whole pet stays on screen
     }
 
     private fun walkTo(p: Pet, x: Float, run: Boolean = false, free: Boolean = false, sniff: Boolean = false) {
@@ -490,17 +559,64 @@ class PetEngine(private val world: PetWorld, private val haptics: Haptics) {
         val onPerch = p.perch != null
         val r = p.route
         // time to see the rest of the app?
-        if (p.wander <= 0f && r == world.route && world.pets.count { it.route == r } >= 1) {
+        if (!world.stage && p.wander <= 0f && r == world.route && world.pets.count { it.route == r } >= 1) {
             p.wander = rnd(90f, 200f)
             if (onPerch) return hopDown(p) { leave(p) }
             return leave(p)
         }
+        when (p.look.energy) {
+            0 -> if (chance(0.3f)) return perform(p, Act.Curl)
+            2 -> if (chance(0.3f)) return perform(p, listOf(Act.Zoomies, Act.Dance, Act.Zoomies, Act.Box).random())
+        }
+        if (!onPerch && chance(0.1f) && together(p)) return
+        if (chance(0.42f)) return funThing(p, onPerch)
         if (p.species == Species.Cat) thinkCat(p, onPerch) else thinkDog(p, onPerch)
+    }
+
+    /** One of the bigger set pieces, nudged by the time of day and whether you're in class. */
+    private fun funThing(p: Pet, onPerch: Boolean) {
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        val pool = arrayListOf(Act.Wave, Act.Dance, Act.Eat, Act.Read, Act.Phone, Act.Curl, Act.Sneeze, Act.Study)
+        if (!onPerch) pool += Act.Box
+        if (p.species == Species.Cat) pool += listOf(Act.Yarn, Act.Yarn, Act.Belly)
+        else { pool += listOf(Act.Beg, Act.Shake, Act.Chew, Act.Dead, Act.Howl); if (!onPerch) pool += listOf(Act.Fetch, Act.Fetch) }
+        if (world.inClass) pool += listOf(Act.Study, Act.Study, Act.Study, Act.Read, Act.Phone)
+        if (hour in 12..13 || hour in 19..20) pool += listOf(Act.Eat, Act.Eat, Act.Eat)
+        if (hour >= 23 || hour < 6) pool += listOf(Act.Curl, Act.Curl, Act.Curl, Act.Phone, Act.Phone)
+        val act = pool.filter { it != p.lastFun }.random()
+        p.lastFun = act
+        perform(p, act)
+    }
+
+    /** The cat and the dog do something as a pair: dance, make friends, or nap side by side. */
+    private fun together(p: Pet): Boolean {
+        val o = world.pets.firstOrNull { it !== p && it.route == p.route } ?: return false
+        if (o.held || !grounded(o) || o.perch != null || o.leaving || o.free) return false
+        if (o.act == Act.Walk || o.act == Act.Run || o.act == Act.Zoomies || o.act == Act.Fetch) return false
+        val gap = (w(p) + w(o)) * 0.36f
+        val asleep = o.act == Act.Curl || o.act == Act.Sleep
+        walkTo(p, if (p.x < o.x) o.x - gap else o.x + gap)
+        if (!asleep) { o.then = null; start(o, Act.Idle, 1.9f) }
+        p.then = {
+            val near = o.route == p.route && !o.held && grounded(o) && o.perch == null && abs(o.x - p.x) < gap * 1.6f
+            p.facing = if (o.x > p.x) 1f else -1f
+            if (!near) start(p, Act.Idle, 1f)
+            else {
+                if (!asleep) { o.facing = -p.facing; o.then = null }
+                when {
+                    asleep -> { hearts(p, 1); start(p, Act.Curl, 9f) }
+                    chance(0.45f) -> { start(p, Act.Dance, 3.6f); start(o, Act.Dance, 3.6f); bubble(p, "♪") }
+                    chance(0.5f) -> { hearts(p, 2); hearts(o, 2); start(p, Act.Happy, 1.6f); start(o, Act.Happy, 1.6f) }
+                    else -> { start(p, Act.Wave, 1.4f); start(o, Act.Wave, 1.6f); bubble(p, "bestie") }
+                }
+            }
+        }
+        return true
     }
 
     private fun leave(p: Pet) {
         val toLeft = p.x < world.width / 2
-        walkTo(p, if (toLeft) -spriteW * 2 else world.width + spriteW * 2, run = chance(0.5f), free = true)
+        walkTo(p, if (toLeft) -w(p) * 2 else world.width + w(p) * 2, run = chance(0.5f), free = true)
         p.leaving = true
         if (chance(0.5f)) bubble(p, listOf("brb", "bye!", "exploring~").random())
     }
@@ -536,7 +652,7 @@ class PetEngine(private val world: PetWorld, private val haptics: Haptics) {
                 val gx = { if (leftEdge) pr.rect.left + 12f * d else pr.rect.right - 12f * d }
                 val grip = { if (world.usable(pr, p.route)) Offset(gx(), pr.rect.top + 2f * d) else null }
                 p.hangAt = grip
-                jumpAt(p, { grip()?.let { Offset(it.x, it.y + spriteH * 0.92f) } }, grab = true)
+                jumpAt(p, { grip()?.let { Offset(it.x, it.y + h(p) * 0.92f) } }, grab = true)
                 // after hanging a moment, scramble up onto it
                 p.then = { climb(p, pr) }
             } else {
@@ -566,7 +682,7 @@ class PetEngine(private val world: PetWorld, private val haptics: Haptics) {
         p.facing = if ((pts[i].x) >= p.x) 1f else -1f
         p.then = {
             p.hangAt = at
-            jumpAt(p, { at()?.let { Offset(it.x, it.y + spriteH * 0.92f) } }, grab = true)
+            jumpAt(p, { at()?.let { Offset(it.x, it.y + h(p) * 0.92f) } }, grab = true)
         }
         return true
     }
@@ -642,6 +758,33 @@ class PetEngine(private val world: PetWorld, private val haptics: Haptics) {
         val a = p.anim
         val blink = p.blinkT < 0f
         fun cyc(names: List<String>, step: Float) = names[(a / step).toInt() % names.size]
+        when (p.act) {
+            Act.Wave -> return cyc(listOf("wave0", "wave1"), 0.2f)
+            Act.Dance -> return cyc(listOf("dance0", "dance1", "dance2", "dance3"), 0.19f)
+            Act.Box -> {
+                val left = p.dur - p.t
+                return when {
+                    p.t < 0.6f || left < 0.25f -> "box0"
+                    p.t < 1.2f || left < 0.5f -> "box1"
+                    a % 2.2f > 1.75f -> "box1"
+                    else -> "box2"
+                }
+            }
+            Act.Eat -> return cyc(listOf("eat0", "eat1"), 0.18f)
+            Act.Study -> return if (a % 3.4f > 2.7f) "study0" else cyc(listOf("study0", "study1"), 0.13f)
+            Act.Read -> return cyc(listOf("read0", "read1"), 1.1f)
+            Act.Phone -> return cyc(listOf("phone0", "phone0", "phone1"), 0.7f)
+            Act.Curl -> return cyc(listOf("curl0", "curl1"), 1.1f)
+            Act.Sneeze -> return if (p.t < 0.55f) "sneeze0" else "sneeze1"
+            Act.Yarn -> return cyc(listOf("yarn0", "yarn1"), 0.24f)
+            Act.Beg -> return cyc(listOf("beg0", "beg1"), 0.2f)
+            Act.Howl -> return if (p.t < 0.5f || p.dur - p.t < 0.3f) "howl0" else "howl1"
+            Act.Shake -> return cyc(listOf("shake0", "shake1"), 0.06f)
+            Act.Chew -> return cyc(listOf("chew0", "chew1"), 0.26f)
+            Act.Dead -> return "dead0"
+            Act.Fetch -> return cyc(listOf("fetch0", "fetch1"), 0.085f)
+            else -> Unit
+        }
         return if (p.species == Species.Cat) when (p.act) {
             Act.Idle -> if (blink) "idle_blink" else if (a % 6f > 4.8f) "idle_up" else cyc(listOf("idle0", "idle1", "idle2", "idle1"), 0.38f)
             Act.Walk, Act.Sniff -> cyc(listOf("walk0", "walk1", "walk2", "walk3"), 0.13f)
@@ -652,7 +795,8 @@ class PetEngine(private val world: PetWorld, private val haptics: Haptics) {
             Act.Yawn -> if (a < 0.9f) "yawn" else "sit_blink"
             Act.Groom -> cyc(listOf("groom0", "groom1"), 0.28f)
             Act.Loaf, Act.Lie -> if (blink) "loaf0" else "loaf_awake"
-            Act.Sleep, Act.Belly -> cyc(listOf("loaf0", "loaf1"), 1.0f)
+            Act.Sleep -> cyc(listOf("loaf0", "loaf1"), 1.0f)
+            Act.Belly -> cyc(listOf("belly0", "belly1"), 0.35f)
             Act.Knead -> cyc(listOf("knead0", "knead1"), 0.22f)
             Act.Stretch -> "stretch"
             Act.Crouch, Act.Dig -> cyc(listOf("crouch0", "crouch1"), 0.1f)
@@ -661,6 +805,7 @@ class PetEngine(private val world: PetWorld, private val haptics: Haptics) {
             Act.Air -> if (p.vy < 0f) "jump" else "fall"
             Act.Hang -> if (a % 4f > 3.2f) "hang_happy" else cyc(listOf("hang0", "hang1"), 0.45f)
             Act.Held -> cyc(listOf("held0", "held1"), 0.18f)
+            else -> "idle0"
         } else when (p.act) {
             Act.Idle -> if (blink) "idle_blink" else if (a % 5f > 3.6f) "idle_tongue" else cyc(listOf("idle0", "idle1"), 0.35f)
             Act.Wag, Act.Happy -> cyc(listOf("wag0", "wag1"), 0.1f)
@@ -679,6 +824,7 @@ class PetEngine(private val world: PetWorld, private val haptics: Haptics) {
             Act.Crouch, Act.Startle -> cyc(listOf("bow0", "bow1"), 0.1f)
             Act.Air, Act.Hang -> "jump"
             Act.Held -> cyc(listOf("held0", "held1"), 0.2f)
+            else -> "idle0"
         }
     }
 
@@ -690,15 +836,27 @@ class PetEngine(private val world: PetWorld, private val haptics: Haptics) {
     }
 
     private fun hearts(p: Pet, n: Int) = repeat(n) {
-        world.fx += Fx(Fx.Kind.Heart, p.x + rnd(-10f, 10f) * d, p.y - spriteH * 0.8f, vx = rnd(-20f, 20f) * d, vy = -rnd(40f, 70f) * d, life = 1.2f + it * 0.15f, route = p.route)
+        world.fx += Fx(Fx.Kind.Heart, p.x + rnd(-10f, 10f) * d, p.y - h(p) * 0.8f, vx = rnd(-20f, 20f) * d, vy = -rnd(40f, 70f) * d, life = 1.2f + it * 0.15f, route = p.route)
     }
 
     private fun zed(p: Pet) {
-        world.fx += Fx(Fx.Kind.Zed, p.x + p.facing * 8f * d, p.y - spriteH * 0.6f, vx = p.facing * 10f * d, vy = -22f * d, life = 2f, route = p.route)
+        world.fx += Fx(Fx.Kind.Zed, p.x + p.facing * 8f * d, p.y - h(p) * 0.6f, vx = p.facing * 10f * d, vy = -22f * d, life = 2f, route = p.route)
     }
 
     private fun dirt(p: Pet) {
         world.fx += Fx(Fx.Kind.Dirt, p.x + p.facing * 10f * d, p.y - 2f * d, vx = -p.facing * rnd(40f, 120f) * d, vy = -rnd(120f, 240f) * d, life = 0.7f, route = p.route)
+    }
+
+    private fun note(p: Pet) {
+        world.fx += Fx(Fx.Kind.Note, p.x + rnd(-14f, 14f) * d, p.y - h(p) * 0.95f, vx = rnd(-16f, 16f) * d, vy = -rnd(28f, 46f) * d, life = 1.1f, route = p.route).also { it.color = NOTES.random() }
+    }
+
+    private fun crumb(p: Pet) {
+        world.fx += Fx(Fx.Kind.Dirt, p.x + p.facing * 11f * d, p.y - 6f * d, vx = rnd(-50f, 70f) * d, vy = -rnd(70f, 140f) * d, life = 0.5f, route = p.route).also { it.color = Color(0xFFE0A94E) }
+    }
+
+    private fun drop(p: Pet, dir: Float) {
+        world.fx += Fx(Fx.Kind.Dirt, p.x + dir * 10f * d, p.y - h(p) * rnd(0.3f, 0.7f), vx = dir * rnd(60f, 150f) * d, vy = -rnd(60f, 180f) * d, life = 0.55f, route = p.route).also { it.color = Color(0xFFBDE9F4) }
     }
 
     private fun stepFx(dt: Float) {
@@ -709,8 +867,12 @@ class PetEngine(private val world: PetWorld, private val haptics: Haptics) {
             f.age += dt
             if (f.age >= f.life) { dead += f; continue }
             when (f.kind) {
-                Fx.Kind.Dirt -> { f.vy += g * 0.5f * dt; f.x += f.vx * dt; f.y += f.vy * dt }
-                Fx.Kind.Bubble -> f.follow?.let { f.x = it.x; f.y = if (it.topAnchored) it.y else it.y - spriteH }
+                Fx.Kind.Dirt -> {
+                    f.vy += g * 0.5f * dt; f.x += f.vx * dt; f.y += f.vy * dt
+                    val ground = world.floor() - 2f * d
+                    if (f.y > ground) { f.y = ground; f.vy = 0f; f.vx = 0f }
+                }
+                Fx.Kind.Bubble -> f.follow?.let { f.x = it.x; f.y = if (it.topAnchored) it.y else it.y - h(it) }
                 else -> { f.x += f.vx * dt; f.y += f.vy * dt }
             }
         }
@@ -722,15 +884,17 @@ class PetEngine(private val world: PetWorld, private val haptics: Haptics) {
 
 /**
  * Draws the pets (and their hearts / z's / bubbles) over the app and handles touch:
- * tap to pet, drag to carry, release to drop or throw. [choice] is "cat", "dog",
- * "both" or "none". [active] pauses everything while a sheet / web page covers the app.
+ * tap to pet, drag to carry, release to drop or throw. [settings] says which pets are
+ * out and how they look. [active] pauses everything while a sheet / web page covers the app.
  */
 @Composable
-fun PetLayer(world: PetWorld, choice: String, active: Boolean) {
+fun PetLayer(world: PetWorld, settings: com.student.amizoneplus.data.Settings, active: Boolean) {
+    val choice = settings.pets
     val haptics = LocalHaptics.current
     val density = LocalDensity.current
     val statusTop = with(density) { WindowInsets.statusBars.asPaddingValues().calculateTopPadding().toPx() }
     val engine = remember { PetEngine(world, haptics) }
+    world.engine = engine
     var tick by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(choice) {
@@ -738,6 +902,9 @@ fun PetLayer(world: PetWorld, choice: String, active: Boolean) {
         world.pets.removeAll { it.species !in want }
         want.filter { s -> world.pets.none { it.species == s } }.forEach { world.pets += Pet(it, world.route) }
         world.fx.clear()
+    }
+    LaunchedEffect(choice, settings.cat, settings.dog) {
+        world.pets.forEach { it.look = if (it.species == Species.Cat) settings.cat else settings.dog }
     }
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
@@ -757,7 +924,7 @@ fun PetLayer(world: PetWorld, choice: String, active: Boolean) {
         world.width = constraints.maxWidth.toFloat()
         world.height = constraints.maxHeight.toFloat()
         world.statusTop = statusTop
-        world.density = density.density
+        world.density = density.density * world.zoom
         val measurer = rememberTextMeasurer()
 
         val route = world.route
@@ -766,24 +933,27 @@ fun PetLayer(world: PetWorld, choice: String, active: Boolean) {
         // hearts, z's, dirt, bubbles (no touch handling, so taps pass through)
         Canvas(Modifier.fillMaxSize()) {
             if (tick < 0L) return@Canvas
-            val px = 1.4f * density.density
+            val px = 1.4f * world.density
             world.fx.forEach { f ->
                 if (f.route != route) return@forEach
                 val k = 1f - f.age / f.life
                 when (f.kind) {
                     Fx.Kind.Heart -> pixelArt(HEART, f.x, f.y, px, Color(0xFFF7A8B8).copy(alpha = k))
-                    Fx.Kind.Zed -> pixelArt(ZED, f.x, f.y, px, Color(0xFFDCD6EA).copy(alpha = k))
-                    Fx.Kind.Dirt -> drawRect(Color(0xFFA8693F).copy(alpha = k), Offset(f.x, f.y), Size(px * 1.4f, px * 1.4f))
+                    Fx.Kind.Zed -> pixelArt(ZED, f.x, f.y, px, (if (com.student.amizoneplus.ui.theme.P.cur.dark) Color(0xFFDCD6EA) else Color(0xFF8C84B4)).copy(alpha = k))
+                    Fx.Kind.Note -> pixelArt(NOTE, f.x, f.y, px, f.color.copy(alpha = k))
+                    Fx.Kind.Dirt -> drawRect(f.color.copy(alpha = k), Offset(f.x, f.y), Size(px * 1.4f, px * 1.4f))
                     Fx.Kind.Spark -> drawRect(Color.White.copy(alpha = k), Offset(f.x, f.y), Size(px, px))
                     Fx.Kind.Bubble -> {
                         val a = (min(1f, f.age * 8f) * min(1f, (f.life - f.age) * 4f)).coerceIn(0f, 1f)
-                        val layout = measurer.measure(f.text, TextStyle(fontFamily = Sans, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, fontSize = 11.sp, color = Color(0xFF2B2433)))
+                        val layout = measurer.measure(f.text, TextStyle(fontFamily = Sans, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, fontSize = 11.sp, color = if (com.student.amizoneplus.ui.theme.P.cur.dark) Color(0xFF2B2433) else Color.White))
                         val w = layout.size.width + 14f * density.density
                         val h = layout.size.height + 8f * density.density
                         val left = (f.x - w / 2).coerceIn(4f, size.width - w - 4f)
                         val top = f.y - h - 8f * density.density
-                        drawPath(com.student.amizoneplus.ui.kit.squirclePillPath(androidx.compose.ui.geometry.Rect(left, top, left + w, top + h)), Color.White.copy(alpha = a))
-                        drawRect(Color.White.copy(alpha = a), Offset(f.x - 3f * density.density, top + h - 1f), Size(6f * density.density, 4f * density.density))
+                        // (White would vanish on light mode's pages.)
+                        val balloon = if (com.student.amizoneplus.ui.theme.P.cur.dark) Color.White else Color(0xFF2B2433)
+                        drawPath(com.student.amizoneplus.ui.kit.squirclePillPath(androidx.compose.ui.geometry.Rect(left, top, left + w, top + h)), balloon.copy(alpha = a))
+                        drawRect(balloon.copy(alpha = a), Offset(f.x - 3f * density.density, top + h - 1f), Size(6f * density.density, 4f * density.density))
                         drawText(layout, topLeft = Offset(left + 7f * density.density, top + 4f * density.density), alpha = a)
                     }
                 }
@@ -793,6 +963,8 @@ fun PetLayer(world: PetWorld, choice: String, active: Boolean) {
 }
 
 private val HEART = listOf(".KK.KK.", "KKKKKKK", "KKKKKKK", ".KKKKK.", "..KKK..", "...K...")
+private val NOTE = listOf("..KKK", "..K.K", "..K.K", "KKKKK", "KK.KK")
+private val NOTES = listOf(Color(0xFFF06A55), Color(0xFFF7C54A), Color(0xFFBDE9F4), Color(0xFF8C90F7), Color(0xFF8FDCAA))
 private val ZED = listOf("KKKK", "..K.", ".K..", "KKKK")
 
 private fun DrawScope.pixelArt(rows: List<String>, cx: Float, cy: Float, px: Float, color: Color) {
@@ -805,7 +977,7 @@ private fun DrawScope.pixelArt(rows: List<String>, cx: Float, cy: Float, px: Flo
 @Composable
 private fun PetSprite(pet: Pet, engine: PetEngine) {
     val density = LocalDensity.current
-    val px = 1.4f * density.density
+    val px = engine.px(pet)
     val wPx = PetSprites.W * px
     val hPx = PetSprites.H * px
     Box(
@@ -850,7 +1022,7 @@ private fun PetSprite(pet: Pet, engine: PetEngine) {
             },
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            val a = art(pet, pet.frame)
+            val a = petArt(pet.species, pet.frame, pet.look)
             val flip = pet.facing < 0f
             val col = if (pet.topAnchored) PetSprites.GRIP_X else PetSprites.FOOT_X
             val anchorCol = if (flip) PetSprites.W - 1 - col else col
@@ -860,11 +1032,7 @@ private fun PetSprite(pet: Pet, engine: PetEngine) {
                 rotate(pet.tilt, pivot)
                 scale(1f + 0.12f * sq, 1f - 0.16f * sq, pivot)
             }) {
-                val n = a.xs.size
-                for (i in 0 until n) {
-                    val x = if (flip) PetSprites.W - 1 - a.xs[i] else a.xs[i]
-                    drawRect(Color(a.colors[i]), Offset(x * px, a.ys[i] * px), Size(px + 0.6f, px + 0.6f))
-                }
+                drawPetArt(a, px, flip)
             }
         }
     }

@@ -117,16 +117,30 @@ class Storage(context: Context) {
         get() = prefs.getStringSet("alerted", emptySet()) ?: emptySet()
         set(v) = prefs.edit().putStringSet("alerted", v).apply()
 
-    var seenBadges: Set<String>
-        get() = prefs.getStringSet("badges_seen", emptySet()) ?: emptySet()
-        set(v) = prefs.edit().putStringSet("badges_seen", v).apply()
+    /** Clash banners the user has already taken to the CR. */
+    var clashesDone: Set<String>
+        get() = prefs.getStringSet("clashes_done", emptySet()) ?: emptySet()
+        set(v) = prefs.edit().putStringSet("clashes_done", v).apply()
+
+    /** Badges you own: id → when you earned it. They stay yours even if the numbers dip later. */
+    var earnedBadges: Map<String, Long>
+        get() = (prefs.getStringSet("badges_v2", emptySet()) ?: emptySet()).mapNotNull { e ->
+            val at = e.lastIndexOf('@'); if (at <= 0) null else e.substring(at + 1).toLongOrNull()?.let { e.substring(0, at) to it }
+        }.toMap()
+        set(v) = prefs.edit().putStringSet("badges_v2", v.map { "${it.key}@${it.value}" }.toSet()).apply()
 
     var reminderIds: Set<String>
         get() = prefs.getStringSet("reminder_ids", emptySet()) ?: emptySet()
         set(v) = prefs.edit().putStringSet("reminder_ids", v).apply()
 
+    /** The last version whose intro (or "what's new") was shown; 0 on a fresh install. */
+    var seenVersion: Int
+        get() = prefs.getInt("seen_version", 0)
+        set(v) = prefs.edit().putInt("seen_version", v).apply()
+
     fun clearAll() {
-        prefs.edit().clear().apply()
+        val seen = seenVersion // signing out isn't a fresh install: no intro again
+        prefs.edit().clear().putInt("seen_version", seen).apply()
         app.filesDir.listFiles()?.forEach { it.deleteRecursively() }
         runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(keyAlias) }
     }

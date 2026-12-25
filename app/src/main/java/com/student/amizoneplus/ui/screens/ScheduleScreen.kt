@@ -8,7 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,6 +32,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -74,6 +77,7 @@ fun ScheduleScreen(s: UiState, onRefresh: () -> Unit, banner: (@Composable () ->
         (s.data?.schedule.orEmpty() + s.data?.history.orEmpty()).distinctBy { it.code + "@" + it.startMs }.sortedBy { it.startMs }
     }
     val classes = all.filter { sameDay(it.startMs, day) }
+    val clashes = remember(s.data, day) { com.student.amizoneplus.logic.findClashes(classes) }
     val hot = classes.firstOrNull { it.endMs > now && it.state != "cancelled" }
     val groups = labGroups(classes)
     val hotGroup = groups.firstOrNull { g -> hot != null && hot in g }
@@ -89,14 +93,15 @@ fun ScheduleScreen(s: UiState, onRefresh: () -> Unit, banner: (@Composable () ->
         banner = banner,
         hero = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                T(if (sameDay(day, now)) "TODAY'S\nTIMING" else SimpleDateFormat("EEEE\nd MMM", Locale.getDefault()).format(Date(day)).uppercase(),
+                T(if (sameDay(day, now)) "TODAY'S\nTIMING" else SimpleDateFormat("EEEE\nd MMM", androidx.compose.ui.platform.LocalConfiguration.current.locales[0]).format(Date(day)).uppercase(),
                     Type.display, color = P.onHero, modifier = Modifier.weight(1f))
                 MenuButton()
             }
             Box(Modifier.fillMaxWidth().padding(top = 18.dp), contentAlignment = Alignment.Center) {
                 ClockDial(
                     groups.flatMap { g -> g.map { com.student.amizoneplus.ui.kit.ClockArc(it.startMs, it.endMs, g == hotGroup, lab = g.size > 1, cancelled = it.state == "cancelled") } },
-                    Modifier.fillMaxWidth().aspectRatio(1f),
+                    // As wide as the page, but never so tall that it can't be seen whole (small sideways phones, foldables).
+                    Modifier.widthIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.62f).dp).fillMaxWidth().aspectRatio(1f),
                     links = groups.filter { it.size > 1 }.flatMap { g -> g.zipWithNext { a, b -> com.student.amizoneplus.ui.kit.ClockArc(a.endMs, b.startMs, g == hotGroup, lab = true) } },
                 )
             }
@@ -111,7 +116,7 @@ fun ScheduleScreen(s: UiState, onRefresh: () -> Unit, banner: (@Composable () ->
                 Box(Modifier.background(P.onHero.copy(alpha = 0.08f), SquircleShape(50)).padding(horizontal = 14.dp, vertical = 8.dp)) { T(tz, Type.label, color = P.onHero) }
                 Box(Modifier.weight(1f))
                 Box(Modifier.background(P.onHero.copy(alpha = 0.08f), SquircleShape(50)).padding(horizontal = 14.dp, vertical = 8.dp)) {
-                    T(SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(now)), Type.label, color = P.onHero)
+                    T(SimpleDateFormat("HH:mm:ss", androidx.compose.ui.platform.LocalConfiguration.current.locales[0]).format(Date(now)), Type.label, color = P.onHero)
                 }
             }
             if (com.student.amizoneplus.ui.shell.isWide()) com.student.amizoneplus.ui.kit.StickerWall(listOf("8AM IS A CRIME", "SLEEPING IN CLASS", "MASS BUNK", "LAB FILE?"), P.sun,
@@ -123,10 +128,32 @@ fun ScheduleScreen(s: UiState, onRefresh: () -> Unit, banner: (@Composable () ->
             Column(verticalArrangement = Arrangement.spacedBy(L.block)) {
                 if (t == "classes") {
                     val strip = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = PAST_DAYS - 2)
-                    androidx.compose.foundation.lazy.LazyRow(state = strip, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // The chosen day is always whole, never cut by the edge.
+                    LaunchedEffect(day) {
+                        val i = days.indexOfFirst { sameDay(it, day) }
+                        val info = androidx.compose.runtime.snapshotFlow { strip.layoutInfo }.first { it.visibleItemsInfo.isNotEmpty() }
+                        val item = info.visibleItemsInfo.firstOrNull { it.index == i }
+                        val end = info.viewportEndOffset - info.afterContentPadding
+                        when {
+                            i < 0 -> {}
+                            item == null -> strip.animateScrollToItem((i - 1).coerceAtLeast(0))
+                            item.offset + item.size > end -> strip.animateScrollBy((item.offset + item.size - end).toFloat())
+                            item.offset < 0 -> strip.animateScrollBy(item.offset.toFloat())
+                        }
+                    }
+                    // Runs to the screen's edges, past the page margin.
+                    androidx.compose.foundation.lazy.LazyRow(
+                        Modifier.layout { m, c ->
+                            val out = L.page.roundToPx()
+                            val p = m.measure(c.copy(minWidth = c.maxWidth + out * 2, maxWidth = c.maxWidth + out * 2))
+                            layout(c.maxWidth, p.height) { p.place(-out, 0) }
+                        },
+                        state = strip, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = L.page),
+                    ) {
                         items(days.size) { i ->
                             val d = days[i]
-                            val f = SimpleDateFormat("EEE d", Locale.getDefault())
+                            val f = SimpleDateFormat("EEE d", androidx.compose.ui.platform.LocalConfiguration.current.locales[0])
                             val active = sameDay(d, day)
                             val onDay = all.filter { sameDay(it.startMs, d) && it.state != "cancelled" }
                             val past = i < PAST_DAYS
@@ -152,6 +179,7 @@ fun ScheduleScreen(s: UiState, onRefresh: () -> Unit, banner: (@Composable () ->
                     }
                     if (classes.isEmpty()) T(if (day < now && !sameDay(day, now)) "No classes on record for this day." else "No classes on this day.",
                         Type.body, sub = true, align = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 32.dp))
+                    if (day >= now || sameDay(day, now)) clashes.filter { it.to > now }.forEach { ClashBanner(it, now) }
                     ClassTimeline(classes, now, showNow = sameDay(day, now))
                 } else {
                     s.data?.exams?.title?.let { T(it.uppercase(), Type.caption, sub = true) }

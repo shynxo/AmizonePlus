@@ -41,7 +41,7 @@ val WALL_LINES = listOf(
     "EXAM TMRW", "SLEEPING IN CLASS", "MEDICAL LEAVE", "SIGN MY OD", "LAB FILE?", "NO CAP",
 )
 
-private enum class Sticker { Skull, Donut, EightBall, Book, Coffee, Clock, Bolt, Flame, Star, Plane, Pencil, Eye, Grade, Rocket, Heart, Cloud }
+internal enum class Sticker { Skull, Donut, EightBall, Book, Coffee, Clock, Bolt, Flame, Star, Plane, Pencil, Eye, Grade, Rocket, Heart, Cloud }
 
 /**
  * Sticker-bomb wall for big empty spaces on tablets: a squircle panel in an accent colour,
@@ -99,7 +99,7 @@ fun StickerWall(
     }
 }
 
-private fun DrawScope.sticker(k: Sticker, s: Float, ink: Color, paper: Color, accent: Color, tm: TextMeasurer) {
+internal fun DrawScope.sticker(k: Sticker, s: Float, ink: Color, paper: Color, accent: Color, tm: TextMeasurer) {
     val w = s * 0.055f
     val line = Stroke(width = w, cap = StrokeCap.Round, join = StrokeJoin.Round)
     fun shape(p: Path, fill: Color) { drawPath(p, fill, style = Fill); drawPath(p, ink, style = line) }

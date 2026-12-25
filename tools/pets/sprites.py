@@ -1,527 +1,223 @@
 """
-Pixel-art source for the app's pets (cat + dog).
+Pixel-art source for the app's pets (a cat, and dogs of eight breeds).
 
-Run:  python tools/pets/sprites.py
-  -> writes tools/pets/preview_cat.png, preview_dog.png (8x scale, for checking)
-  -> writes app/src/main/java/com/student/amizoneplus/ui/pets/PetSprites.kt
+Run:  python tools/pets/sprites.py          -> preview PNGs here + ui/pets/PetArtData.kt
+      python tools/pets/sprites.py preview  -> the PNGs only
 
-Every frame is a CANVAS_W x CANVAS_H grid of palette letters ('.' = empty),
-facing RIGHT. The app flips frames for facing left. Frames are assembled from
-parts (head / body / legs / tail) so poses stay consistent.
-
-Anchors: standing frames have their feet at the bottom row, centred on FOOT_X.
-Hanging / held frames have their grip point at the top row, centred on GRIP_X.
+pixels.py is the drawing kit, rig.py the animals and their poses, props.py the things they use.
+Every frame is a W x H grid of palette letters ('.' = empty) facing RIGHT; the app flips it for
+facing left. Standing frames have their feet on the bottom row, centred on column MID; hanging
+and held ones have their grip on the top row, on the same column.
 """
-import os, struct, zlib
+import base64, os, struct, sys, zlib
+sys.dont_write_bytecode = True
+from pixels import *
+from rig import *
+from props import *
+import outfits
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.normpath(os.path.join(HERE, '..', '..'))
-OUT_KT = os.path.join(ROOT, 'app/src/main/java/com/student/amizoneplus/ui/pets/PetSprites.kt')
+OUT = os.path.normpath(os.path.join(HERE, '..', '..', 'app/src/main/java/com/student/amizoneplus/ui/pets/PetArtData.kt'))
 
-CANVAS_W, CANVAS_H = 26, 22
-FOOT_X = 13       # feet / grip centre column
-GRIP_X = 13
+CAT_PAL = {'K': 0xFF2B2433, 'W': 0xFFFFFFFF, 'G': 0xFFD9D4E6, 'P': 0xFFF7A8B8, 'N': 0xFFF07C8E, 'E': 0xFF2B2433, 'H': 0xFFFFFFFF, 'O': 0xFFF4B26A}
+DOG_PAL = {'K': 0xFF2B2433, 'T': 0xFFE6B27E, 'B': 0xFFA8693F, 'W': 0xFFFFF8F0, 'N': 0xFF2B2433, 'P': 0xFFF27C8E, 'E': 0xFF2B2433,
+           'H': 0xFFFFFFFF, 'R': 0xFFE2483D, 'Y': 0xFFF7C54A, 'G': 0xFFC9925F}
 
-# ───────────────────────── helpers ─────────────────────────
+def desk(k, prop, alt=False, eyes='open'):
+    a, b = (0, 1) if alt else (1, 0)
+    def front(s):
+        s.stamp(MID - 10, FLOOR - 8, prop)
+        for d, up in ((-1, a), (1, b)): s.paint([(ell(MID + d * 6, FLOOR - 8.6 - up * 1.6, 2.6, 1.7), lambda p, q: k.leg(1))], k.shade)
+    return sit(k, 'sit2' if alt else 'sit', eyes=eyes, arms=[(0, 1), (0, 1)], low=-1.2, collar=False, after=front)
 
-def blank():
-    return [['.'] * CANVAS_W for _ in range(CANVAS_H)]
+def box(k, rise):
+    s = Sheet(); hy = FLOOR + 4 - rise
+    if rise > 14 and k.collar: k.collar(s, MID, hy + k.HY + 1.2)
+    k.head(s, MID, hy, 'up' if rise < 16 else 'open', 'idle' if rise < 20 else ('meow' if k.cat else 'tongue'), 0)
+    s.stamp(MID - 14, FLOOR - 12, BOX)
+    if rise >= 16:
+        for d in (-1, 1): s.paint([(ell(MID + d * 8.6, FLOOR - 12, 2.6, 1.9), lambda a, b: k.leg(1))], k.shade)
+    return s
 
-def paste(c, part, x, y):
-    for r, line in enumerate(part):
-        for k, ch in enumerate(line):
-            if ch in '. ':
-                continue
-            yy, xx = y + r, x + k
-            if 0 <= yy < CANVAS_H and 0 <= xx < CANVAS_W:
-                c[yy][xx] = ch
-    return c
+def with_prop(s, x, y, prop): s.stamp(x, y, prop); return s
 
-def frame(*layers):
-    c = blank()
-    for part, x, y in layers:
-        paste(c, part, x, y)
-    return [''.join(r) for r in c]
+def common(k):
+    """Poses both animals have."""
+    A, B, C, D = [walk(p) for p in (0, .25, .5, .75)]
+    T = ['up', 'l', 'r'] if not k.cat else ['up', 'mid', 'sway']
+    stretch_run = [(6.5, 1.2), (9, 2.6), (-7, 0.6), (-4.5, 2.4)]
+    gather = [(-4.5, 1), (-2, 2.2), (6, 0.4), (8, 1.6)]
+    face = 'open'
+    run_mouth = 'idle' if k.cat else 'tongue'
+    happy = 'smile'
+    f = {
+        'walk0': side(k, T[1], A), 'walk1': side(k, T[0], B, bob=-0.8), 'walk2': side(k, T[2], C), 'walk3': side(k, T[0], D, bob=-0.8),
+        'run0': side(k, T[2] if k.cat else T[1], stretch_run, bob=-1.4, mouth=run_mouth), 'run1': side(k, T[1] if k.cat else T[2], gather, bob=0.2, mouth=run_mouth),
+        'idle0': side(k, T[0]), 'idle1': side(k, T[1]), 'idle_blink': side(k, T[0], eyes='blink'), 'idle_up': side(k, T[0], eyes='up'),
+        'sit0': sit(k), 'sit1': sit(k, 'sit2'), 'sit_blink': sit(k, eyes='blink'), 'sit_up': sit(k, eyes='up'), 'sit_happy': sit(k, 'sit2', 'happy', happy),
+        'wave0': sit(k, 'sit', 'happy', happy, arms=[None, (7, -3)]), 'wave1': sit(k, 'sit2', 'happy', happy, arms=[None, (8.6, -7)]),
+        'dance0': upright(k, [(6, -5), (6, 3)], [(0, 5.6), (1.6, 4.4)], 'happy', happy, lean=-1.4, tail='sit'),
+        'dance1': upright(k, [(6.5, -6), (6.5, -6)], [(-1.2, 4.6), (-1.2, 4.6)], 'happy', happy, hop=1.4, tail='sit2'),
+        'dance2': upright(k, [(6, 3), (6, -5)], [(1.6, 4.4), (0, 5.6)], 'happy', happy, lean=1.4, tail='sit'),
+        'dance3': upright(k, [(6.5, -6), (6.5, -6)], [(2.4, 4.6), (2.4, 4.6)], 'open', 'meow' if k.cat else 'bark', hop=1.4, tail='sit2'),
+        'box0': box(k, 11), 'box1': box(k, 17), 'box2': box(k, 22),
+        'eat0': with_prop(side(k, T[1], eyes='blink', head=(-0.5, 7), look=1), 27, FLOOR - 7, BOWL), 'eat1': with_prop(side(k, T[2], eyes='blink', head=(-0.5, 8.4), look=1), 27, FLOOR - 7, BOWL),
+        'study0': desk(k, LAPTOP), 'study1': desk(k, LAPTOP, True), 'read0': desk(k, BOOK, eyes='left'), 'read1': desk(k, BOOK, True),
+        'belly0': belly(k, [(-1, 4), (1, 5), (-1, 5), (1.6, 4)]), 'belly1': belly(k, [(1.4, 5), (-1, 4), (1.6, 4), (-0.6, 5)]),
+        'curl0': curl(k), 'curl1': curl(k, 1),
+        'jump': side(k, T[2], [(6, 6), (9, 7.5), (-6, 0), (-3, 1.4)], bob=-2.4, tilt=2.6, eyes='up'),
+    }
+    return f
 
-def check(name, part):
-    w = len(part[0])
-    for i, l in enumerate(part):
-        assert len(l) == w, f'{name} row {i} is {len(l)} wide, expected {w}: {l!r}'
-    return part
+def cat_frames():
+    k = Cat(); f = common(k)
+    phone = lambda p: (lambda s, when: s.stamp(41, FLOOR - 7, p) if when == 'front' else None)
+    f.update({
+        'idle2': side(k, 'sway'), 'idle_happy': side(k, 'mid', eyes='happy'),
+        'yarn0': with_prop(sit(k, x=14, arms=[None, (8, 6)]), 30, FLOOR - 9, YARN_A), 'yarn1': with_prop(sit(k, 'sit2', 'happy', x=14, arms=[None, (12.5, 7)], head=(1, 1)), 34, FLOOR - 9, YARN_B),
+        'phone0': lie(k, 'open', tuck=True, x=-2, after=phone(PHONE_A)), 'phone1': lie(k, 'happy', tuck=True, x=-2, after=phone(PHONE_B)),
+        'sneeze0': sit(k, eyes='shut', mouth='yawn', head=(0, -1.4)), 'sneeze1': sit(k, eyes='shut', head=(2, 3)),
+        'yawn': sit(k, eyes='shut', mouth='yawn'), 'meow': sit(k, mouth='meow'),
+        'groom0': sit(k, eyes='blink', mouth='tongue', head=(1, 1), arms=[None, (1.6, -4)]), 'groom1': sit(k, eyes='blink', head=(2, 2), arms=[None, (3, -7.6)]),
+        'loaf0': lie(k, tuck=True), 'loaf1': lie(k, tuck=True, breathe=1), 'loaf_awake': lie(k, 'open', tuck=True),
+        'knead0': lie(k, 'happy', tuck=True, paws=(0, 1.4)), 'knead1': lie(k, 'happy', tuck=True, paws=(1.4, 0)),
+        'crouch0': side(k, 'sway', [(2, 0), (3, 0), (-1, 0), (0, 0)], crouch=3.4, drop=1.6, head=(0.5, 3), eyes='wide'), 'crouch1': side(k, 'mid', [(2, 0), (3, 0), (0.4, 0), (1.4, 0)], crouch=3.4, drop=1.6, bob=-0.6, head=(0.5, 3.6), eyes='wide'),
+        'stretch': side(k, 'up', front=[(8, 9), (10.5, 9)], drop=5, bob=-0.6, head=(0, 3), eyes='shut', mouth='yawn'),
+        'fall': side(k, 'up', [(3, 1), (5.4, 2), (-3, 4), (-1, 5)], bob=-2.4, tilt=-1.6, eyes='wide'),
+        'hang0': upright(k, [(-0.6, -21), (-0.6, -21)], [(0, 5), (0, 5)], 'up', y=15.4, arms_behind=True, tail='hang'), 'hang1': upright(k, [(-0.6, -21), (-0.6, -21)], [(2, 4), (-1.6, 5)], 'up', y=15.4, arms_behind=True, tail='hang2'),
+        'hang_happy': upright(k, [(-0.6, -21), (-0.6, -21)], [(0, 5), (0, 5)], 'happy', 'smile', y=15.4, arms_behind=True, tail='hang'),
+        'held0': upright(k, [(1, 4.6), (1, 4.6)], [(0.4, 5), (0.4, 5)], 'wide', y=12, tail='hang'), 'held1': upright(k, [(2, 3.6), (0, 5)], [(2, 4.4), (-1.4, 5)], 'wide', y=12, tail='hang2'),
+    })
+    return f
 
-def sub(part, row, text):
-    """Replace one row of a part (for eye / mouth variants)."""
-    p = list(part); p[row] = text; return check('sub', p)
+def dog_frames(k):
+    f = common(k)
+    phone = lambda p: (lambda s, when: s.stamp(41, FLOOR - 7, p) if when == 'front' else None)
+    bone = lambda y: (lambda s, when: s.stamp(33, FLOOR - 6, BONE) if when == 'front' else None)
+    def scratch(alt):
+        def leg(s):
+            up = 1.5 if alt else 0
+            s.paint([(cap(MID + 9, FLOOR - 5, MID + 12.6, FLOOR - 12 - up, 2.4, k.LIMB) | ell(MID + 11.6, FLOOR - 13 - up, 2.4, 1.9), lambda a, b: k.leg(1 if b < FLOOR - 9 else 0.2))], k.shade)
+        return sit(k, eyes='happy', mouth='smile', head=(-1, 0.6), after=leg)
+    def ball(s): s.stamp(round(s.head[0]) - 1, round(s.head[1]) + 6, BALL); return s
+    up = 12.4 + (3 if k.__class__ in (Husky, Corgi, Poodle) else 1 if isinstance(k, Pomeranian) else 0) - (1.6 if isinstance(k, (Beagle, Golden, Pug, Schnauzer)) else 0)
+    f.update({
+        'beg0': upright(k, [(0.4, 5), (0.4, 4)], [(0, 5.6), (0, 5.6)], mouth='tongue', tail='sit'), 'beg1': upright(k, [(0.4, 3.6), (0.4, 5)], [(0, 5.6), (0, 5.6)], mouth='tongue', tail='sit2'),
+        'phone0': lie(k, 'open', x=-2, after=phone(PHONE_A), head=(0, -1)), 'phone1': lie(k, 'happy', 'smile', x=-2, after=phone(PHONE_B), head=(0, -1)),
+        'howl0': sit(k, eyes='up'), 'howl1': sit(k, eyes='blink', mouth='bark', head=(0, -2.4)),
+        'shake0': side(k, 'l', eyes='shut', head=(-2.4, 0), look=-1), 'shake1': side(k, 'r', eyes='shut', head=(1, 1), look=2),
+        'chew0': lie(k, 'open', x=-2, after=bone(0), head=(0, -1.6), tail='r'), 'chew1': lie(k, 'happy', x=-2, after=bone(0), tail='down'),
+        'dead0': belly(k, [(0, 6), (0, 6), (0, 6), (0, 6)], 'dead', 'dead'),
+        'sneeze0': sit(k, eyes='shut', mouth='bark', head=(0, -1.4)), 'sneeze1': sit(k, eyes='shut', head=(2, 3)),
+        'fetch0': ball(side(k, 'l', [(6.5, 1.2), (9, 2.6), (-7, 0.6), (-4.5, 2.4)], bob=-1.4, collar=False)), 'fetch1': ball(side(k, 'r', [(-4.5, 1), (-2, 2.2), (6, 0.4), (8, 1.6)], collar=False)),
+        'idle_tongue': side(k, 'r', mouth='tongue'), 'wag0': side(k, 'l', mouth='tongue'), 'wag1': side(k, 'r', mouth='tongue'),
+        'sit_tongue': sit(k, mouth='tongue'), 'bark0': sit(k, mouth='bark'), 'bark1': side(k, 'up', mouth='bark'),
+        'scratch0': scratch(False), 'scratch1': scratch(True),
+        'lie0': lie(k), 'lie1': lie(k, breathe=1), 'lie_awake': lie(k, 'open', head=(0, -1.6)),
+        'dig0': side(k, 'up', front=[(6, 9), (1, 6)], drop=2, nose=True, head=(-1.4, 9.4)), 'dig1': side(k, 'l', front=[(1, 6), (7, 9)], drop=2, nose=True, head=(-1.4, 9.4)),
+        'sniff0': side(k, 'r', drop=1, nose=True, head=(-1.6, 11)), 'sniff1': side(k, 'l', drop=1, nose=True, head=(-0.4, 11)),
+        'bow0': side(k, 'r', front=[(7, 9), (9.6, 9)], drop=4.6, bob=-0.4, head=(0, 1.4), mouth='tongue'), 'bow1': side(k, 'l', front=[(7, 9), (9.6, 9)], drop=4.6, bob=-0.4, head=(0, 1.4), mouth='tongue'),
+        'held0': upright(k, [(1, 4.6), (1, 4.6)], [(0.4, 5), (0.4, 5)], 'up', y=up, tail='out'), 'held1': upright(k, [(2, 3.6), (0, 5)], [(2, 4.4), (-1.4, 5)], 'blink', y=up, tail='out2'),
+    })
+    f['fall'] = side(k, 'up', [(3, 1), (5.4, 2), (-3, 4), (-1, 5)], bob=-2.4, tilt=-1.6, eyes='up')
+    # sniffing and digging heads must stay above the floor
+    return f
 
-# ───────────────────────── CAT ─────────────────────────
-# Palette: K outline, W white fur, G soft shade, P pink, N nose, E eye, H eye shine, O orange patch
-CAT_PAL = {
-    'K': 0xFF2B2433, 'W': 0xFFFFFFFF, 'G': 0xFFDCD6EA, 'P': 0xFFF7A8B8,
-    'N': 0xFFF07C93, 'E': 0xFF2B2433, 'H': 0xFFFFFFFF, 'O': 0xFFF4B26A,
-}
+BREEDS = [Beagle, Golden, Husky, Poodle, Pug, Schnauzer, Corgi, Pomeranian]
 
-C_HEAD = check('C_HEAD', [
-    ".K.......K.",
-    "KPK.....KPK",
-    "KWOKKKKKWWK",
-    "KWOOWWWWWWK",
-    "KWEHWWWEHWK",
-    "KWEEWWWEEWK",
-    "KPWWWNWWWPK",
-    ".KWWKWKWWK.",
-    "..KKKKKKK..",
-])
-C_HEAD_BLINK = sub(sub(C_HEAD, 4, "KWWWWWWWWWK"), 5, "KWKKWWWKKWK")
-C_HEAD_HAPPY = sub(sub(C_HEAD, 4, "KWKKWWWKKWK"), 5, "KWWWWWWWWWK")
-C_HEAD_UP = sub(sub(sub(C_HEAD, 3, "KWEHWWWEHWK"), 4, "KWEEWWWEEWK"), 5, "KWWWWWWWWWK")
-C_HEAD_YAWN = sub(sub(sub(C_HEAD_BLINK, 6, "KPWWKKKWWPK"), 7, ".KWWKNKWWK."), 8, "..KKKKKKK..")
-C_HEAD_MEOW = sub(sub(C_HEAD, 6, "KPWWWNWWWPK"), 7, ".KWWKNKWWK.")
-C_HEAD_WIDE = sub(sub(C_HEAD, 4, "KEHWWWWWEHK"), 5, "KEEWWWWWEEK")  # startled
+# ───────────────────────── preview ─────────────────────────
 
-C_BODY = check('C_BODY', [
-    "..KKKKKKKKK..",
-    ".KWWWWWWWWWK.",
-    "KWWWWWWWWWWWK",
-    "KWWWWWWWWWWWK",
-    "KGWWWWWWWWWGK",
-    ".KGGWWWWWGGK.",
-    "..KKKKKKKKK..",
-])
-# legs under the body (13 wide, 3 tall) — walk cycle A B C B
-C_LEGS_STAND = check('C_LEGS_STAND', ["..KWK...KWK..", "..KWK...KWK..", "..KKK...KKK.."])
-C_LEGS_A = check('C_LEGS_A', ["..KWK....KWK.", ".KWK......KWK", ".KK........KK"])
-C_LEGS_B = check('C_LEGS_B', ["...KWK.KWK...", "...KWK.KWK...", "...KK..KK...."])
-C_LEGS_C = check('C_LEGS_C', ["..KWK...KWK..", "...KWKKWK....", "....KKKK....."])
-C_LEGS_RUN1 = check('C_LEGS_RUN1', [".KWK......KWK", "KWK........KW", "KK..........K"])
-C_LEGS_RUN2 = check('C_LEGS_RUN2', ["....KWKKWK...", "....KWKKWK...", "....KK.KK...."])
-C_LEGS_CROUCH = check('C_LEGS_CROUCH', [".KKWK...KWKK."])
+def dim(c, k=0.85): return 0xFF000000 | int((c >> 16 & 255) * k) << 16 | int((c >> 8 & 255) * k) << 8 | int((c & 255) * k)
 
-C_TAIL_UP = check('C_TAIL_UP', [
-    ".KK..",
-    "KOOK.",
-    "KWK..",
-    "KWK..",
-    ".KWK.",
-    ".KWK.",
-    "..KWK",
-    "...KW",
-])
-C_TAIL_MID = check('C_TAIL_MID', [
-    ".....",
-    "..KK.",
-    ".KOOK",
-    "KWK..",
-    "KWK..",
-    ".KWK.",
-    "..KWK",
-    "...KW",
-])
-C_TAIL_SWAY = check('C_TAIL_SWAY', [
-    "KK...",
-    "KOK..",
-    ".KWK.",
-    ".KWK.",
-    ".KWK.",
-    ".KWK.",
-    "..KWK",
-    "...KW",
-])
-C_TAIL_FLAT = check('C_TAIL_FLAT', ["KKKK.", "KOWWK", ".KKKK"])
+def full(pal):
+    """Fills in the derived letters, exactly as PetStyle.kt does."""
+    p = dict(PROPS); p.update(pal)
+    if 'T' in p: p.update(C=dim(p['B']), V=dim(p['W'], 0.88), U=dim(p['R']))
+    else:
+        p['Q'] = dim(p['O']); p.setdefault('i', p.get('I', p['O'])); p.setdefault('j', p.get('J', p['O'])); p.setdefault('I', p['W']); p.setdefault('J', p['W'])
+    return p
 
-def cat_stand(head=C_HEAD, legs=C_LEGS_STAND, tail=C_TAIL_UP, bob=0, head_dy=0):
-    by = 12 + bob
-    return frame(
-        (tail, 1, by - 7),
-        (C_BODY, 4, by),
-        (legs, 4, by + 7),
-        (head, 13, by - 6 + head_dy),
-    )
+def write_png(path, px, w, h):
+    raw = b''.join(b'\x00' + bytes(px[y * w * 3:(y + 1) * w * 3]) for y in range(h))
+    ch = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xFFFFFFFF)
+    open(path, 'wb').write(b'\x89PNG\r\n\x1a\n' + ch(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + ch(b'IDAT', zlib.compress(raw, 9)) + ch(b'IEND', b''))
 
-C_SIT_BODY = check('C_SIT_BODY', [
-    "..KKKKK..",
-    ".KWWWWWK.",
-    "KWWWWWWWK",
-    "KWWWWWWWK",
-    "KWWWWWWWK",
-    "KGWWWWWGK",
-    "KGWWKWWGK",
-    "KGWKWKWGK",
-    ".KKK.KKK.",
-])
-C_SIT_TAIL = check('C_SIT_TAIL', ["...KKK", "..KOOK", "KKWWK.", "KWWK..", ".KK..."])
-C_SIT_TAIL2 = check('C_SIT_TAIL2', ["......", "...KKK", "KKKOOK", "KWWWK.", ".KKK.."])
-C_PAW_UP = check('C_PAW_UP', [".KK", "KWK", "KWK"])  # raised paw for grooming / waving
+def preview(cells, path, cols, scale=4, bg=0x6F73F4, pad=2):
+    """cells: [(sheet, palette)]"""
+    cw, chh = W + pad, H + pad
+    rows = -(-len(cells) // cols); w, h = cols * cw * scale, rows * chh * scale
+    line = [bg] * (cols * cw * rows * chh)
+    for n, (s, pal) in enumerate(cells):
+        ox, oy = n % cols * cw + 1, n // cols * chh + 1
+        for y, r in enumerate(s.rows()):
+            for x, c in enumerate(r):
+                if c != '.': line[(oy + y) * cols * cw + ox + x] = pal[c] & 0xFFFFFF
+    out = bytearray()
+    for y in range(rows * chh):
+        row = b''.join(bytes((v >> 16, v >> 8 & 255, v & 255)) * scale for v in line[y * cols * cw:(y + 1) * cols * cw])
+        out += row * scale
+    write_png(path, out, w, h)
 
-def cat_sit(head=C_HEAD, tail=C_SIT_TAIL, paw=False, head_dx=0, head_dy=0):
-    parts = [(tail, 4, 15), (C_SIT_BODY, 8, 13), (head, 7 + head_dx, 5 + head_dy)]
-    if paw:
-        parts.append((C_PAW_UP, 14, 11))
-    return frame(*parts)
+def pack(frames):
+    """name, head x, y, side-on?, how far the face is turned, neck x, y (or -1 -1), then the grid; deflated."""
+    out = []
+    for name, s in frames.items():
+        x, y, side, t = s.head; n = s.neck or (-1, -1)
+        out.append(' '.join(map(str, (name, round(x), round(y), side, round(t), round(n[0]), round(n[1])))) + '\n' + '\n'.join(s.rows()) + '\n')
+    return base64.b64encode(zlib.compress(''.join(out).encode(), 9)).decode()
 
-C_LOAF = check('C_LOAF', [
-    "...KKKKKKKKK...",
-    "..KWWWWWWWWWK..",
-    ".KWWWWWWWWWWWK.",
-    "KWWWWWWWWWWWWWK",
-    "KGWWWWWWWWWWWGK",
-    ".KKKKKKKKKKKKK.",
-])
-C_LOAF_PAWS1 = check('C_LOAF_PAWS1', ["KWK.KWK", "KKK.KKK"])
-C_LOAF_PAWS2 = check('C_LOAF_PAWS2', [".......", "KWK.KWK"])
-
-def cat_loaf(head=C_HEAD_BLINK, breathe=0, paws=None, tail=C_TAIL_FLAT):
-    y = 16 - breathe
-    parts = [(tail, 1, 18), (C_LOAF, 4, y), (head, 12, y - 5 + breathe)]
-    if paws:
-        parts.append((paws, 15, 20))
-    return frame(*parts)
-
-# crouch (pounce wind-up): low body, butt up a little
-C_CROUCH_BODY = check('C_CROUCH_BODY', [
-    "KKKKKKKK.....",
-    "KWWWWWWWKKKK.",
-    "KWWWWWWWWWWWK",
-    "KGWWWWWWWWWGK",
-    ".KKKKKKKKKKK.",
-])
-
-def cat_crouch(tail=C_TAIL_SWAY, wiggle=0):
-    return frame((tail, 0 + wiggle, 9), (C_CROUCH_BODY, 4 + wiggle, 16), (C_LEGS_CROUCH, 4 + wiggle, 21), (C_HEAD_WIDE, 13, 11))
-
-# stretch: front down, butt up
-C_STRETCH = check('C_STRETCH', [
-    "KKKK...........",
-    "KWWWKK.........",
-    "KWWWWWKKK......",
-    "KWWWWWWWWKKK...",
-    ".KGWWWWWWWWWK..",
-    "..KWK..KKKKKKKK",
-    "..KWK...KWWWWWK",
-    "..KKK...KKKKKKK",
-])
-
-def cat_stretch():
-    return frame((C_TAIL_UP, 1, 6), (C_STRETCH, 4, 14), (C_HEAD_BLINK, 14, 12))
-
-# airborne
-def cat_jump_up():
-    return frame((C_TAIL_MID, 0, 7), (C_BODY, 4, 11), (C_LEGS_RUN1, 4, 18), (C_HEAD_UP, 13, 5))
-
-def cat_fall():
-    return frame((C_TAIL_SWAY, 1, 6), (C_BODY, 4, 11), (C_LEGS_RUN1, 4, 18), (C_HEAD_WIDE, 13, 5))
-
-# hanging by the front paws (grip at top row, centre GRIP_X)
-C_ARM = check('C_ARM', [".KK.", "KWWK", "KWK.", "KWK.", "KWK."])
-C_HANG_BODY = check('C_HANG_BODY', [
-    ".KKKKKKK.",
-    "KWWWWWWWK",
-    "KWWWWWWWK",
-    "KWWWWWWWK",
-    "KGWWWWWGK",
-    ".KGWWWGK.",
-    "..KKKKK..",
-])
-C_HANG_LEGS1 = check('C_HANG_LEGS1', ["KWK.KWK", "KWK.KWK", "KKK.KKK"])
-C_HANG_LEGS2 = check('C_HANG_LEGS2', ["KWK.KWK", ".KWKWK.", ".KK.KK."])
-C_HANG_TAIL = check('C_HANG_TAIL', [".KWK", ".KWK", "KWK.", "KOK.", ".KK."])
-
-def cat_hang(legs=C_HANG_LEGS1, head=C_HEAD_UP):
-    return frame((head, 8, 3), (C_ARM, 7, 0), (C_ARM, 16, 0), (C_HANG_BODY, 9, 11), (legs, 10, 18), (C_HANG_TAIL, 16, 16))
-
-# held by the scruff (grip point = top of head)
-def cat_held(legs=C_HANG_LEGS1, head=C_HEAD_WIDE):
-    return frame((head, 8, 0), (C_HANG_BODY, 9, 8), (legs, 10, 15), (C_HANG_TAIL, 16, 13),
-                 (["KK", "KK"], 9, 9), (["KK", "KK"], 16, 9))
-
-CAT = {
-    'idle0': cat_stand(tail=C_TAIL_UP),
-    'idle1': cat_stand(tail=C_TAIL_MID),
-    'idle2': cat_stand(tail=C_TAIL_SWAY),
-    'idle_blink': cat_stand(head=C_HEAD_BLINK),
-    'idle_happy': cat_stand(head=C_HEAD_HAPPY, tail=C_TAIL_MID),
-    'idle_up': cat_stand(head=C_HEAD_UP),
-    'walk0': cat_stand(legs=C_LEGS_A, tail=C_TAIL_MID),
-    'walk1': cat_stand(legs=C_LEGS_B, tail=C_TAIL_MID, bob=-1),
-    'walk2': cat_stand(legs=C_LEGS_C, tail=C_TAIL_UP),
-    'walk3': cat_stand(legs=C_LEGS_B, tail=C_TAIL_UP, bob=-1),
-    'run0': cat_stand(legs=C_LEGS_RUN1, tail=C_TAIL_SWAY, bob=-1),
-    'run1': cat_stand(legs=C_LEGS_RUN2, tail=C_TAIL_MID, bob=0),
-    'sit0': cat_sit(),
-    'sit1': cat_sit(tail=C_SIT_TAIL2),
-    'sit_blink': cat_sit(head=C_HEAD_BLINK),
-    'sit_up': cat_sit(head=C_HEAD_UP),
-    'sit_happy': cat_sit(head=C_HEAD_HAPPY, tail=C_SIT_TAIL2),
-    'yawn': cat_sit(head=C_HEAD_YAWN),
-    'meow': cat_sit(head=C_HEAD_MEOW),
-    'groom0': cat_sit(head=C_HEAD_BLINK, paw=True, head_dx=1, head_dy=1),
-    'groom1': cat_sit(head=C_HEAD_BLINK, paw=True, head_dx=2, head_dy=2),
-    'loaf0': cat_loaf(),
-    'loaf1': cat_loaf(breathe=1),
-    'loaf_awake': cat_loaf(head=C_HEAD),
-    'knead0': cat_loaf(head=C_HEAD_HAPPY, paws=C_LOAF_PAWS1),
-    'knead1': cat_loaf(head=C_HEAD_HAPPY, paws=C_LOAF_PAWS2),
-    'crouch0': cat_crouch(wiggle=0),
-    'crouch1': cat_crouch(tail=C_TAIL_MID, wiggle=1),
-    'stretch': cat_stretch(),
-    'jump': cat_jump_up(),
-    'fall': cat_fall(),
-    'hang0': cat_hang(),
-    'hang1': cat_hang(legs=C_HANG_LEGS2),
-    'hang_happy': cat_hang(head=C_HEAD_HAPPY),
-    'held0': cat_held(),
-    'held1': cat_held(legs=C_HANG_LEGS2),
-}
-
-# ───────────────────────── DOG ─────────────────────────
-# Palette: K outline, T tan, B brown ears/saddle, W white, N nose, P tongue pink, E eye, H shine, R red collar, Y tag
-DOG_PAL = {
-    'K': 0xFF2B2433, 'T': 0xFFE6B27E, 'B': 0xFFA8693F, 'W': 0xFFFFF8F0, 'N': 0xFF2B2433,
-    'P': 0xFFF27C8E, 'E': 0xFF2B2433, 'H': 0xFFFFFFFF, 'R': 0xFFE2483D, 'Y': 0xFFF7C54A, 'G': 0xFFC9925F,
-}
-
-D_HEAD = check('D_HEAD', [
-    "....KKKKKKK....",
-    "...KTTTWTTTK...",
-    ".KKTTTTWTTTTKK.",
-    "KBBKTTTWTTTKBBK",
-    "KBBKTEHWEHTKBBK",
-    "KBBKTEEWEETKBBK",
-    "KBBKTWWNWWTKBBK",
-    ".KBKTWKWKWTKBK.",
-    "..KKKKWWWKKKK..",
-    "......KKK......",
-])
-D_HEAD_BLINK = sub(sub(D_HEAD, 4, "KBBKTTTWTTTKBBK"), 5, "KBBKTKKWKKTKBBK")
-D_HEAD_HAPPY = sub(sub(sub(D_HEAD, 4, "KBBKTKKWKKTKBBK"), 5, "KBBKTTTWTTTKBBK"), 8, "..KKKKPPPKKKK..")
-D_HEAD_TONGUE = sub(sub(D_HEAD, 8, "..KKKKWPWKKKK.."), 9, "......KPK......")
-D_HEAD_BARK = sub(sub(D_HEAD, 7, ".KBKTWKKKWTKBK."), 8, "..KKKKKPKKKKK..")
-D_HEAD_UP = sub(sub(sub(D_HEAD, 3, "KBBKTEHWEHTKBBK"), 4, "KBBKTEEWEETKBBK"), 5, "KBBKTTTWTTTKBBK")
-D_HEAD_SNIFF = check('D_HEAD_SNIFF', [  # side profile, nose down
-    "..KKKKK.....",
-    ".KTTTTTKK...",
-    "KBBTTEHTTK..",
-    "KBBTTEETTTK.",
-    "KBBKTTTTTTTK",
-    ".KBKTTTWWWWN",
-    "..KK.KKKKKKK",
-])
-
-D_BODY = check('D_BODY', [
-    "..KKKKKKKKKKK..",
-    ".KTTBBBBBTTTTK.",
-    "KTTBBBBBBBTTTTK",
-    "KTTTBBBBBTTTTTK",
-    "KGTTTTTTTTTWWWK",
-    ".KGGWWWWWWWWWK.",
-    "..KKKKKKKKKKK..",
-])
-D_LEGS_STAND = check('D_LEGS_STAND', ["..KTK.....KTK..", "..KTK.....KTK..", ".KKWK....KKWK.."])
-D_LEGS_A = check('D_LEGS_A', ["..KTK......KTK.", ".KTK........KTK", "KKW.........KWK"])
-D_LEGS_B = check('D_LEGS_B', ["...KTK...KTK...", "...KTK...KTK...", "..KKW...KKW...."])
-D_LEGS_C = check('D_LEGS_C', ["..KTK.....KTK..", "...KTK..KTK....", "...KKW.KKW....."])
-D_LEGS_RUN1 = check('D_LEGS_RUN1', [".KTK.......KTK.", "KTK.........KTK", "KW...........KW"])
-D_LEGS_RUN2 = check('D_LEGS_RUN2', ["....KTK.KTK....", "....KTKKTK.....", "....KWKKW......"])
-D_COLLAR = check('D_COLLAR', ["KRRRRRK", ".KRYRK."])
-
-D_TAIL_UP = check('D_TAIL_UP', ["K...", "KK..", "KTK.", ".KTK", "..KT"])
-D_TAIL_L = check('D_TAIL_L', ["KK..", "KTK.", ".KTK", ".KTK", "..KT"])
-D_TAIL_R = check('D_TAIL_R', ["..KK", ".KTK", ".KTK", ".KTK", "..KT"])
-D_TAIL_DOWN = check('D_TAIL_DOWN', ["....", "...K", "..KT", ".KTK", "KTK."])
-
-def dog_stand(head=D_HEAD, legs=D_LEGS_STAND, tail=D_TAIL_UP, bob=0, head_dy=0):
-    by = 12 + bob
-    return frame(
-        (tail, 1, by - 4),
-        (D_BODY, 3, by),
-        (legs, 3, by + 7),
-        (head, 12, by - 7 + head_dy),
-        (D_COLLAR, 16, by + 2 + head_dy),
-    )
-
-D_SIT_BODY = check('D_SIT_BODY', [
-    "..KKKKKKK..",
-    ".KTTTTTTTK.",
-    "KTTTWWWTTTK",
-    "KTTWWWWWTTK",
-    "KBTWWWWWTBK",
-    "KBTTWWWTTBK",
-    "KBTKTTTKTBK",
-    "KBTKTKTKTBK",
-    ".KKWK.KWKK.",
-])
-
-def dog_sit(head=D_HEAD, tail=D_TAIL_L, scratch=None):
-    parts = [(tail, 3, 14), (D_SIT_BODY, 7, 13), (head, 5, 4), (D_COLLAR, 9, 13)]
-    if scratch is not None:
-        parts.append(scratch)
-    return frame(*parts)
-
-D_LIE = check('D_LIE', [
-    "..KKKKKKKKKKKKK..",
-    ".KTTBBBBBBTTTTTK.",
-    "KTTBBBBBBBBTTTTTK",
-    "KGTTTTTTTTTTTTWWK",
-    ".KKKKKKKKKKKKKKKK",
-])
-D_PAWS_FRONT = check('D_PAWS_FRONT', ["KTTK.KTTK", "KWWK.KWWK", ".KK...KK."][0:2])
-
-def dog_lie(head=D_HEAD_BLINK, breathe=0, tail=D_TAIL_DOWN):
-    y = 17 - breathe
-    return frame((tail, 0, y - 1), (D_LIE, 2, y), (head, 12, y - 7 + breathe), (D_PAWS_FRONT, 15, 20))
-
-D_BELLY = check('D_BELLY', [  # rolled over, legs up
-    "..KTK..KTK......",
-    "..KTK..KTK......",
-    ".KKKKKKKKKKKK...",
-    "KWWWWWWWWWWWWK..",
-    "KTTTTTTTTTTTTTK.",
-    ".KKKKKKKKKKKKKK.",
-])
-D_BELLY_LEGS2 = check('D_BELLY_LEGS2', ["...KTK..KTK.....", "..KTK..KTK......"])
-
-def dog_belly(alt=False):
-    parts = [(D_BELLY, 2, 16), (D_HEAD_HAPPY, 12, 12), (D_TAIL_DOWN, 0, 17)]
-    if alt:
-        parts.append((D_BELLY_LEGS2, 2, 16))
-    return frame(*parts)
-
-def dog_dig(alt=False):
-    legs = D_LEGS_A if alt else D_LEGS_C
-    return frame((D_TAIL_UP, 1, 6), (D_BODY, 3, 11), (legs, 3, 18), (D_HEAD_SNIFF, 14, 15))
-
-def dog_sniff(alt=False):
-    return frame((D_TAIL_L if alt else D_TAIL_R, 1, 8), (D_BODY, 3, 12), (D_LEGS_STAND, 3, 19), (D_HEAD_SNIFF, 14, 15 + (1 if alt else 0)))
-
-def dog_bow(alt=False):  # play bow: front down, butt up, tail wag
-    return frame((D_TAIL_L if alt else D_TAIL_R, 0, 6), (D_BODY, 3, 11), (D_LEGS_STAND, 3, 18), (D_HEAD_TONGUE, 12, 11))
-
-def dog_jump():
-    return frame((D_TAIL_UP, 1, 6), (D_BODY, 3, 10), (D_LEGS_RUN1, 3, 17), (D_HEAD_UP, 12, 3), (D_COLLAR, 16, 12))
-
-def dog_held(alt=False):
-    legs = check('dl', ["KTK.KTK", "KTK.KTK", "KWK.KWK"]) if not alt else check('dl2', ["KTK.KTK", ".KTKTK.", ".KW.WK."])
-    body = check('dhb', [".KKKKKKKK.", "KTTBBBBTTK", "KTBBBBBBTK", "KTTWWWWTTK", "KTTWWWWTTK", ".KTTTTTTK.", "..KKKKKK.."])
-    return frame((D_HEAD_BLINK if alt else D_HEAD_UP, 6, 0), (body, 8, 9), (legs, 9, 16), (D_TAIL_DOWN, 16, 13), (D_COLLAR, 10, 9))
-
-SCRATCH1 = (check('sc1', ["KTK", "KTK", "KW."]), 15, 10)
-SCRATCH2 = (check('sc2', ["KTK", "KTK", ".KW"]), 15, 11)
-
-DOG = {
-    'idle0': dog_stand(tail=D_TAIL_UP),
-    'idle1': dog_stand(tail=D_TAIL_L),
-    'idle_blink': dog_stand(head=D_HEAD_BLINK),
-    'idle_tongue': dog_stand(head=D_HEAD_TONGUE, tail=D_TAIL_R),
-    'idle_up': dog_stand(head=D_HEAD_UP),
-    'wag0': dog_stand(head=D_HEAD_TONGUE, tail=D_TAIL_L),
-    'wag1': dog_stand(head=D_HEAD_TONGUE, tail=D_TAIL_R),
-    'walk0': dog_stand(legs=D_LEGS_A, tail=D_TAIL_L),
-    'walk1': dog_stand(legs=D_LEGS_B, tail=D_TAIL_UP, bob=-1),
-    'walk2': dog_stand(legs=D_LEGS_C, tail=D_TAIL_R),
-    'walk3': dog_stand(legs=D_LEGS_B, tail=D_TAIL_UP, bob=-1),
-    'run0': dog_stand(head=D_HEAD_TONGUE, legs=D_LEGS_RUN1, tail=D_TAIL_L, bob=-1),
-    'run1': dog_stand(head=D_HEAD_TONGUE, legs=D_LEGS_RUN2, tail=D_TAIL_R),
-    'sit0': dog_sit(),
-    'sit1': dog_sit(tail=D_TAIL_R),
-    'sit_blink': dog_sit(head=D_HEAD_BLINK),
-    'sit_happy': dog_sit(head=D_HEAD_HAPPY, tail=D_TAIL_R),
-    'sit_tongue': dog_sit(head=D_HEAD_TONGUE),
-    'sit_up': dog_sit(head=D_HEAD_UP),
-    'bark0': dog_sit(head=D_HEAD_BARK),
-    'bark1': dog_stand(head=D_HEAD_BARK, tail=D_TAIL_UP),
-    'scratch0': dog_sit(head=D_HEAD_HAPPY, scratch=SCRATCH1),
-    'scratch1': dog_sit(head=D_HEAD_HAPPY, scratch=SCRATCH2),
-    'lie0': dog_lie(),
-    'lie1': dog_lie(breathe=1),
-    'lie_awake': dog_lie(head=D_HEAD),
-    'belly0': dog_belly(),
-    'belly1': dog_belly(alt=True),
-    'dig0': dog_dig(),
-    'dig1': dog_dig(alt=True),
-    'sniff0': dog_sniff(),
-    'sniff1': dog_sniff(alt=True),
-    'bow0': dog_bow(),
-    'bow1': dog_bow(alt=True),
-    'jump': dog_jump(),
-    'fall': dog_jump(),
-    'held0': dog_held(),
-    'held1': dog_held(alt=True),
-}
-
-# ───────────────────────── preview + export ─────────────────────────
-
-def write_png(path, pixels, w, h):
-    raw = b''.join(b'\x00' + bytes(pixels[y * w * 4:(y + 1) * w * 4]) for y in range(h))
-    def chunk(t, d):
-        c = struct.pack('>I', len(d)) + t + d
-        return c + struct.pack('>I', zlib.crc32(t + d) & 0xFFFFFFFF)
-    png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)) + \
-        chunk(b'IDAT', zlib.compress(raw, 9)) + chunk(b'IEND', b'')
-    open(path, 'wb').write(png)
-
-def preview(frames, pal, path, scale=6, cols=6, bg=(0x6F, 0x73, 0xF4)):
-    names = list(frames)
-    rows = (len(names) + cols - 1) // cols
-    cw, ch = CANVAS_W * scale + 8, CANVAS_H * scale + 8
-    W, H = cols * cw, rows * ch
-    px = bytearray(W * H * 4)
-    for i in range(W * H):
-        px[i * 4:i * 4 + 4] = bytes((bg[0], bg[1], bg[2], 255))
-    for n, name in enumerate(names):
-        ox, oy = (n % cols) * cw + 4, (n // cols) * ch + 4
-        for y, line in enumerate(frames[name]):
-            for x, c in enumerate(line):
-                if c == '.':
-                    continue
-                v = pal[c]
-                col = ((v >> 16) & 255, (v >> 8) & 255, v & 255, 255)
-                for dy in range(scale):
-                    for dx in range(scale):
-                        p = ((oy + y * scale + dy) * W + ox + x * scale + dx) * 4
-                        px[p:p + 4] = bytes(col)
-        # foot marker
-        for dx in range(scale):
-            p = ((oy + CANVAS_H * scale + 1) * W + ox + FOOT_X * scale + dx) * 4
-            px[p:p + 4] = bytes((255, 255, 0, 255))
-    write_png(path, px, W, H)
-    print(path, 'order:', ', '.join(names))
-
-def kt_frames(name, frames):
-    out = [f'    val {name}: Map<String, Array<String>> = mapOf(']
-    for k, rows in frames.items():
-        body = ', '.join('"' + r + '"' for r in rows)
-        out.append(f'        "{k}" to arrayOf({body}),')
-    out.append('    )')
-    return '\n'.join(out)
-
-def kt_pal(name, pal):
-    items = ', '.join(f"'{k}' to 0x{v:08X}.toInt()" for k, v in pal.items())
-    return f'    val {name}: Map<Char, Int> = mapOf({items})'
-
-def export():
-    os.makedirs(os.path.dirname(OUT_KT), exist_ok=True)
-    src = f'''package com.student.amizoneplus.ui.pets
+def export(cat, dogs):
+    piece = lambda p: 'Piece(' + ', '.join(['"' + '\\n'.join(p[0]) + '"', str(p[1]), str(p[2])]) + ')'
+    pieces = lambda d: 'mapOf(\n' + ''.join(f'        "{k}" to {piece(v)},\n' for k, v in d.items()) + '    )'
+    pal = lambda d: 'mapOf(' + ', '.join(f"'{k}' to 0x{v:08X}.toInt()" for k, v in d.items()) + ')'
+    names = [n for n, _ in dogs]
+    src = f"""package com.student.amizoneplus.ui.pets
 
 // GENERATED by tools/pets/sprites.py — edit the Python, not this file.
-// Frames are {CANVAS_W}x{CANVAS_H} pixel grids facing right; '.' is transparent.
 
+/** Frame size, and the columns feet stand on and grips hang from. Frames face right. */
 object PetSprites {{
-    const val W = {CANVAS_W}
-    const val H = {CANVAS_H}
-    const val FOOT_X = {FOOT_X}
-    const val GRIP_X = {GRIP_X}
+    const val W = {W}
+    const val H = {H}
+    const val FOOT_X = {MID}
+    const val GRIP_X = {MID}
+    /** Multiply a cell size from the older, coarser art by this to keep a pet the size it was. */
+    const val FINE = 0.55f
 
-{kt_pal('CAT_PALETTE', CAT_PAL)}
-{kt_pal('DOG_PALETTE', DOG_PAL)}
-
-{kt_frames('CAT', CAT)}
-
-{kt_frames('DOG', DOG)}
+    val PROPS: Map<Char, Int> = {pal(PROPS)}
+    val CAT_PALETTE: Map<Char, Int> = {pal(CAT_PAL)}
+    val DOG_PALETTE: Map<Char, Int> = {pal(DOG_PAL)}
 }}
-'''
-    open(OUT_KT, 'w', encoding='utf-8').write(src)
-    print('wrote', OUT_KT)
+
+/** An accessory: its pixels, and where its top-left goes from the middle of the head (or neck). */
+class Piece(private val art: String, val dx: Int, val dy: Int) {{ val rows by lazy {{ art.split('\\n') }} }}
+
+object Outfits {{
+    val PALETTE: Map<Char, Int> = {pal(outfits.ACC)}
+    val HATS = {pieces(outfits.HATS)}
+    val CAT_PHONES = {piece(outfits.CAT_PHONES)}
+    val DOG_PHONES = {piece(outfits.DOG_PHONES)}
+    val FACES = {pieces(outfits.FACES)}
+    val NECKS = {pieces(outfits.NECKS)}
+}}
+
+/** Who's drawn: the cat, or a dog's breed. [hat]: rows its hair lifts a hat. */
+enum class Kind(val hat: Int) {{ Cat(0), {', '.join(f'{b.__name__}({b.HAT})' for b in BREEDS)};
+    /** Its frames, packed. */
+    internal val packed: String get() = when (this) {{
+        Cat -> CAT
+{''.join(f'        {n} -> {n.upper()}' + chr(10) for n in names)}    }}
+}}
+
+private const val CAT = "{pack(cat)}"
+{''.join(f'private const val {n.upper()} = "{pack(f)}"' + chr(10) for n, f in dogs)}"""
+    assert all(len(l) < 60000 for l in src.splitlines())
+    open(OUT, 'w', encoding='utf-8', newline='\n').write(src); print('wrote', OUT, len(src) // 1024, 'KB')
 
 if __name__ == '__main__':
-    preview(CAT, CAT_PAL, os.path.join(HERE, 'preview_cat.png'))
-    preview(DOG, DOG_PAL, os.path.join(HERE, 'preview_dog.png'))
-    export()
+    cat = cat_frames(); dogs = [(b.__name__, dog_frames(b())) for b in BREEDS]
+    preview([(s, full(CAT_PAL)) for s in cat.values()], os.path.join(HERE, 'preview_cat.png'), 10, 3)
+    preview([(s, full(DOG_PAL)) for s in dogs[0][1].values()], os.path.join(HERE, 'preview_dog.png'), 10, 3)
+    poses = ('idle0', 'walk0', 'run0', 'sit0', 'lie0', 'curl0', 'dance1', 'sniff0', 'held0')
+    preview([(f[p], full(DOG_PAL)) for _, f in dogs for p in poses], os.path.join(HERE, 'preview_breeds.png'), len(poses), 3)
+    if 'preview' not in sys.argv: export(cat, dogs)

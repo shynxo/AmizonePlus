@@ -358,7 +358,7 @@ private fun MenuRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Icon(group.icon, null, tint = P.lav, modifier = Modifier.size(20.dp))
+                Icon(group.icon, null, tint = P.skyInk, modifier = Modifier.size(20.dp))
                 T(group.title, Type.label, modifier = Modifier.weight(1f))
                 T("${group.items.size}", Type.caption, sub = true, modifier = Modifier.graphicsLayer { alpha = 1f - sel() })
                 Icon(Icons.Outlined.KeyboardArrowDown, null, tint = P.sub,
@@ -403,44 +403,65 @@ private fun MenuRow(
 }
 
 /**
- * Tablets: the whole Amizone menu at once, one column per section, every page a tap away
- * (no opening sections one by one). Columns drop in one after another.
+ * Tablets (and phones on their side): the whole Amizone menu at once, every page a tap away
+ * (no opening sections one by one). One column per section where they fit; otherwise the
+ * sections stack up in as many readable columns as there is room for, and scroll together.
  */
 @Composable
 private fun WideMenu(modifier: Modifier, appear: (Int) -> Float, openPage: (String, String) -> Unit) {
-    Row(
-        modifier.fillMaxWidth()
-            .clickable(remember { MutableInteractionSource() }, indication = null) {}
-            .padding(end = L.page),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    val font = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth().padding(end = L.page)) {
+        val gap = 12.dp
+        val cols = ((maxWidth + gap) / (190.dp * font + gap)).toInt().coerceIn(1, MENU_GROUPS.size)
+        val each = cols == MENU_GROUPS.size
+        // Each section goes to the shortest column so far.
+        val stacks = remember(cols) {
+            val tall = IntArray(cols); val out = List(cols) { mutableListOf<Int>() }
+            MENU_GROUPS.forEachIndexed { i, g -> val c = tall.indices.minBy { tall[it] }; out[c] += i; tall[c] += g.items.size + 2 }
+            out
+        }
+        val nav = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        Row(
+            Modifier.fillMaxWidth()
+                .then(if (each) Modifier else Modifier.verticalScroll(rememberScrollState()).padding(bottom = nav + 16.dp))
+                .clickable(remember { MutableInteractionSource() }, indication = null) {},
+            horizontalArrangement = Arrangement.spacedBy(gap),
+        ) {
+            stacks.forEach { stack ->
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(gap)) {
+                    stack.forEach { i -> MenuCard(MENU_GROUPS[i], { appear(i) }, if (each) Modifier.verticalScroll(rememberScrollState()) else Modifier, openPage) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuCard(g: MenuGroup, appear: () -> Float, inner: Modifier, openPage: (String, String) -> Unit) {
+    Column(
+        Modifier.fillMaxWidth()
+            .graphicsLayer {
+                val a = appear()
+                alpha = a.coerceIn(0f, 1f)
+                translationY = -18.dp.toPx() * (1f - a)
+            }
+            .background(P.card, com.student.amizoneplus.ui.kit.SquircleShape(26.dp))
+            .then(inner)
+            .padding(vertical = 14.dp),
     ) {
-        MENU_GROUPS.forEachIndexed { i, g ->
-            Column(
-                Modifier.weight(1f)
-                    .graphicsLayer {
-                        val a = appear(i)
-                        alpha = a.coerceIn(0f, 1f)
-                        translationY = -18.dp.toPx() * (1f - a)
-                    }
-                    .background(P.card, com.student.amizoneplus.ui.kit.SquircleShape(26.dp))
-                    .verticalScroll(rememberScrollState())
-                    .padding(vertical = 14.dp),
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(g.icon, null, tint = P.skyInk, modifier = Modifier.size(20.dp))
+            T(g.title, Type.label, maxLines = 2, modifier = Modifier.padding(start = 10.dp))
+        }
+        HorizontalDivider(color = P.line, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+        g.items.forEach { it ->
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).press({ openPage(it.path, it.label) }, Feel.Tap, 0.97f)
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(g.icon, null, tint = P.lav, modifier = Modifier.size(20.dp))
-                    T(g.title, Type.label, maxLines = 2, modifier = Modifier.padding(start = 10.dp))
-                }
-                HorizontalDivider(color = P.line, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-                g.items.forEach { it ->
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).press({ openPage(it.path, it.label) }, Feel.Tap, 0.97f)
-                            .padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Icon(it.icon, null, tint = P.sub, modifier = Modifier.size(18.dp))
-                        T(it.label, Type.body, maxLines = 2, modifier = Modifier.weight(1f))
-                    }
-                }
+                Icon(it.icon, null, tint = P.sub, modifier = Modifier.size(18.dp))
+                T(it.label, Type.body, maxLines = 2, modifier = Modifier.weight(1f))
             }
         }
     }

@@ -16,8 +16,8 @@ android {
         minSdk = 26
         targetSdk = 37
         // Bump BOTH for every release: versionCode +1, versionName to the new tag (v2.1.0 → "2.1.0").
-        versionCode = 7
-        versionName = "2.1.9"
+        versionCode = 8
+        versionName = "2.5.0"
 
         // Where the in-app updater looks for new versions: "<github-username>/<repo>".
         buildConfigField("String", "UPDATE_REPO", "\"shynxo/AmizonePlus\"")

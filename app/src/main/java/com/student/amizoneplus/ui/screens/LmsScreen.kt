@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -115,7 +116,7 @@ private fun labelFor(m: String) = mapOf("resource" to "File", "url" to "Link", "
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun LmsScreen(vm: AppViewModel, s: UiState, focusCode: String?, onFocusHandled: () -> Unit, openWeb: (String, String) -> Unit) {
+fun LmsScreen(vm: AppViewModel, s: UiState, focusCode: String?, onFocusHandled: () -> Unit, openWeb: (String, String) -> Unit, header: @Composable () -> Unit) {
     val lms = vm.repo.lms
     val storage = vm.repo.storage
     val context = LocalContext.current
@@ -198,6 +199,11 @@ fun LmsScreen(vm: AppViewModel, s: UiState, focusCode: String?, onFocusHandled: 
         }
     }
 
+    val semester: @Composable () -> Unit = {
+        if (sems.size > 1) com.student.amizoneplus.ui.kit.DropdownPill(
+            sem?.label?.substringBefore(" ")?.ifEmpty { null } ?: (sem?.label ?: "semester"), { semIdx = (semIdx + 1) % sems.size },
+        )
+    }
     val wide = com.student.amizoneplus.ui.shell.isWide()
     AnimatedContent(
         if (wide) null else course,
@@ -213,23 +219,20 @@ fun LmsScreen(vm: AppViewModel, s: UiState, focusCode: String?, onFocusHandled: 
             refreshing = loading,
             onRefresh = { scope.launch { if (current != null) openCourse(current, true) else loadCourses(true) } },
             hero = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (current != null && !wide) com.student.amizoneplus.ui.kit.CircleButton(Icons.AutoMirrored.Outlined.ArrowBack, { course = null; content = null }, 48.dp)
-                    T(if (current != null && !wide) "COURSE" else "LMS", Type.display, color = P.onHero, modifier = Modifier.weight(1f))
-                    if ((current == null || wide) && sems.size > 1) com.student.amizoneplus.ui.kit.DropdownPill(
-                        sems.getOrNull(semIdx)?.label?.substringBefore(" ")?.ifEmpty { null } ?: (sems.getOrNull(semIdx)?.label ?: "semester"),
-                        { semIdx = (semIdx + 1) % sems.size },
-                    )
+                if (current != null && !wide) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    com.student.amizoneplus.ui.kit.CircleButton(Icons.AutoMirrored.Outlined.ArrowBack, { course = null; content = null }, 48.dp)
+                    T("COURSE", Type.display, color = P.onHero, modifier = Modifier.weight(1f))
                     com.student.amizoneplus.ui.shell.MenuButton()
-                }
+                } else header()
                 if (wide) {
-                    T("Slides, notes and assignments from Amizone LMS. Pick a course to open it on the right.", Type.body, color = P.onHero.copy(alpha = 0.75f),
-                        modifier = Modifier.padding(top = 14.dp))
-                    Row(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.padding(top = 18.dp).height(androidx.compose.foundation.layout.IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         StatTile("${courses?.size ?: 0}", "courses", P.onHero.copy(alpha = 0.08f))
                         StatTile("${s.data?.notices?.size ?: 0}", "documents", P.onHero.copy(alpha = 0.08f))
                     }
-                    com.student.amizoneplus.ui.kit.Caps("COURSES", P.onHero.copy(alpha = 0.7f), Modifier.padding(top = 22.dp, bottom = 8.dp))
+                    Row(Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        com.student.amizoneplus.ui.kit.Caps("COURSES", P.onHero.copy(alpha = 0.7f), Modifier.weight(1f))
+                        semester()
+                    }
                     val list = courses
                     if (list == null) T("Loading courses…", Type.body, color = P.onHero.copy(alpha = 0.6f))
                     else if (list.isEmpty()) T("No LMS courses for this semester.", Type.body, color = P.onHero.copy(alpha = 0.6f))
@@ -255,9 +258,7 @@ fun LmsScreen(vm: AppViewModel, s: UiState, focusCode: String?, onFocusHandled: 
                     T(subjectName(current).uppercase(), Type.display, color = P.onHero, maxLines = 3, modifier = Modifier.padding(top = 16.dp))
                     Box(Modifier.padding(top = 10.dp)) { Chip(current.code.ifEmpty { current.shortname }, Tone.Cream) }
                 } else {
-                    T("Slides, notes and assignments from Amizone LMS — arranged the way each teacher uploaded them.", Type.body, color = P.onHero.copy(alpha = 0.75f),
-                        modifier = Modifier.padding(top = 14.dp))
-                    Row(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.padding(top = 18.dp).height(androidx.compose.foundation.layout.IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         StatTile("${courses?.size ?: 0}", "courses", P.onHero.copy(alpha = 0.08f))
                         StatTile("${s.data?.notices?.size ?: 0}", "documents", P.onHero.copy(alpha = 0.08f))
                     }
@@ -283,7 +284,7 @@ fun LmsScreen(vm: AppViewModel, s: UiState, focusCode: String?, onFocusHandled: 
                                 "label" -> T(it.name, Type.body, sub = true, modifier = Modifier.padding(horizontal = 20.dp))
                                 "folder" -> FolderBlock(it, folders.containsKey(it.id), folders[it.id], { toggleFolder(it) }, { f -> open(f.url, f.name) }, busy)
                                 else -> OutlineRow(it.name, labelFor(it.modname), { open(lms.itemUrl(it), it.name, it.modname) }) {
-                                    if (busy == lms.itemUrl(it)) CircularProgressIndicator(color = P.ink, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                    if (busy == lms.itemUrl(it)) CircularProgressIndicator(color = P.skyInk, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                                     else Icon(modIcon(it.modname), null, tint = P.text)
                                 }
                             }
@@ -292,6 +293,10 @@ fun LmsScreen(vm: AppViewModel, s: UiState, focusCode: String?, onFocusHandled: 
                 }
             } else {
                 val list = if (wide) emptyList() else courses
+                if (!wide) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { SectionLabel("Courses") }
+                    semester()
+                }
                 if (!wide) { if (list == null) Spinner() else if (list.isEmpty()) Empty("No LMS courses for this semester.") }
                 list?.forEachIndexed { i, c ->
                     Rise(i) {
@@ -329,14 +334,14 @@ private fun FolderBlock(item: LmsItem, open: Boolean, files: List<LmsFile>?, onT
         open = open,
         onToggle = onToggle,
         head = { onInk ->
-            Icon(if (onInk) Icons.Outlined.Folder else Icons.Outlined.Folder, null, tint = if (onInk) P.lav else P.text, modifier = Modifier.size(22.dp))
+            Icon(if (onInk) Icons.Outlined.Folder else Icons.Outlined.Folder, null, tint = if (onInk) P.skyInk else P.text, modifier = Modifier.size(22.dp))
             T(item.name, Type.label, ink = onInk, maxLines = 2, modifier = Modifier.weight(1f))
             if (!onInk && files != null) T("${files.size}", Type.caption, sub = true)
         },
     ) {
         Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
             when {
-                files == null -> Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = P.lav) }
+                files == null -> Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = P.skyInk) }
                 files.isEmpty() -> T("This folder is empty.", Type.body, ink = true, sub = true, modifier = Modifier.padding(vertical = 12.dp))
                 else -> files.groupBy { it.path }.forEach { (path, list) ->
                     if (path.isNotEmpty()) Caps(path, P.onInkFaint, Modifier.padding(top = 12.dp, bottom = 4.dp))
@@ -347,7 +352,7 @@ private fun FolderBlock(item: LmsItem, open: Boolean, files: List<LmsFile>?, onT
                         ) {
                             Icon(fileIcon(f.name), null, tint = P.onInkSub, modifier = Modifier.size(24.dp))
                             T(f.name.substringBeforeLast('.'), Type.body, ink = true, maxLines = 2, modifier = Modifier.weight(1f))
-                            if (busy == f.url) CircularProgressIndicator(color = P.lav, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            if (busy == f.url) CircularProgressIndicator(color = P.skyInk, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                             else f.name.substringAfterLast('.', "").takeIf { it.isNotEmpty() && it.length <= 5 }?.let { Chip(it.uppercase(), Tone.Ghost) }
                         }
                     }

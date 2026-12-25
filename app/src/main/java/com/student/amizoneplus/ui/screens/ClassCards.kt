@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import com.student.amizoneplus.data.ScheduledClass
 import com.student.amizoneplus.ui.kit.Card
 import com.student.amizoneplus.ui.kit.Chip
@@ -141,9 +142,9 @@ fun AttendanceSeal(mark: Mark, size: Dp = 30.dp) {
                 drawCircle(P.sub, r * 0.14f, c)
             }
             Mark.Live -> {
-                drawCircle(P.sky.copy(alpha = 0.25f), r * breathe, c)
-                drawCircle(P.sky, r * 0.72f, c, style = Stroke(r * 0.16f))
-                drawCircle(P.sky, r * 0.22f, c)
+                drawCircle(P.skyInk.copy(alpha = 0.25f), r * breathe, c)
+                drawCircle(P.skyInk, r * 0.72f, c, style = Stroke(r * 0.16f))
+                drawCircle(P.skyInk, r * 0.22f, c)
             }
             else -> Unit
         }
@@ -155,14 +156,22 @@ fun AttendanceSeal(mark: Mark, size: Dp = 30.dp) {
 /** Timeline-style class card: time on the left, details right, attendance seal top-right. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ClassRow(c: ScheduledClass, onClick: (() -> Unit)? = null, now: Long = System.currentTimeMillis(), lab: Boolean = false) {
+fun ClassRow(c: ScheduledClass, onClick: (() -> Unit)? = null, now: Long = System.currentTimeMillis(), lab: Boolean = false, showNow: Boolean = false, clash: Boolean = false) {
     val mark = markOf(c, now)
     val live = mark == Mark.Live || (mark != Mark.Cancelled && c.startMs <= now && now < c.endMs)
     val off = mark == Mark.Cancelled
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.width(64.dp).padding(top = 18.dp)) {
-            T(hm(c.startMs), Type.caption, sub = !live, faint = off, color = if (live) P.sky else null, maxLines = 1)
-            T(hm(c.endMs), Type.caption.copy(fontSize = 12.sp), faint = true, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+    // While the class is on, the "now" bar travels down it: at the top when it starts, at the
+    // bottom when it ends, with the part that's over washed in sky.
+    val riding = live && showNow
+    val elapsed = ((now - c.startMs).toFloat() / (c.endMs - c.startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
+    val sweep = remember(c.startMs, riding) { Animatable(0f) }
+    LaunchedEffect(c.startMs, riding) { if (riding) { delay(260); sweep.animateTo(1f, tween(900, easing = com.student.amizoneplus.ui.theme.Motion.emphasized)) } }
+    val timeW = timeColumn()
+    Box(Modifier.fillMaxWidth()) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(TIME_GAP)) {
+        Column(Modifier.width(timeW).padding(top = 18.dp)) {
+            if (!riding) T(hm(c.startMs), Type.caption, sub = !live, faint = off, color = if (live) P.skyInk else null, maxLines = 1)
+            if (!riding) T(hm(c.endMs), Type.caption.copy(fontSize = 12.sp), faint = true, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
         }
         // The whole card takes the attendance colour: green when present, red when absent.
         val tint = when (mark) {
@@ -170,22 +179,89 @@ fun ClassRow(c: ScheduledClass, onClick: (() -> Unit)? = null, now: Long = Syste
             Mark.Absent -> AbsentCard
             else -> if (live) P.cardRaised else P.card
         }
-        Card(Modifier.weight(1f).graphicsLayer { alpha = if (off) 0.6f else 1f }, color = tint, onClick = onClick, padding = 16.dp) {
+        Card(Modifier.weight(1f).graphicsLayer { alpha = if (off) 0.6f else 1f }, color = tint, onClick = onClick, padding = 16.dp,
+            under = if (!riding) null else ({
+                val y = size.height * elapsed * sweep.value
+                drawRect(P.sky.copy(alpha = if (P.cur.dark) 0.13f else 0.5f), size = androidx.compose.ui.geometry.Size(size.width, y))
+                // Bright in the margins, a whisper behind the words, so it never strikes them through.
+                val lw = 2.dp.toPx(); val ly = y.coerceIn(lw / 2, size.height - lw / 2)
+                val m = 14.dp.toPx() / size.width
+                val strong = P.skyInk.copy(alpha = 0.85f); val soft = P.skyInk.copy(alpha = 0.16f)
+                drawRect(androidx.compose.ui.graphics.Brush.horizontalGradient(0f to strong, m * 0.6f to strong, m * 1.4f to soft, 1f - m * 1.4f to soft, 1f - m * 0.6f to strong, 1f to strong),
+                    Offset(0f, ly - lw / 2), androidx.compose.ui.geometry.Size(size.width, lw))
+            })) {
             Row(verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                    // Green and red cards are dark in both themes, so their words are always light.
+                    val onDark = if (mark == Mark.Present || mark == Mark.Absent) Color(0xFFF4F3EE) else null
                     T(c.name, Type.title.copy(fontSize = 21.sp, lineHeight = 23.sp, textDecoration = if (off) TextDecoration.LineThrough else null),
-                        maxLines = 2, faint = off)
+                        maxLines = 3, faint = off, color = onDark)
                     val fac = cleanFaculty(c.faculty)
-                    if (fac.isNotBlank()) T(fac, Type.caption, sub = true, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+                    if (fac.isNotBlank()) T(fac, Type.caption, sub = true, color = onDark?.copy(alpha = 0.72f), maxLines = 2, modifier = Modifier.padding(top = 4.dp))
                 }
                 AttendanceSeal(mark)
             }
             FlowRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (off) Chip("Cancelled", Tone.Bad)
                 if (live) Chip("Live", Tone.Sky)
+                if (clash && !off) Chip("Clash", Tone.Bad)
                 if (c.room.isNotBlank()) Chip((if (lab) "Lab " else "Room ") + c.room, Tone.Lav)
                 if (c.code.isNotBlank()) Chip(c.code, Tone.Sage)
             }
+        }
+    }
+    if (riding) NowRider(c, now, { elapsed * sweep.value }, timeW, Modifier.matchParentSize())
+    }
+}
+
+/** Gap between the times and the cards. */
+private val TIME_GAP = 12.dp
+
+/** The times' column: grows with the phone's font size, so "10:15 AM" always fits. */
+@Composable
+private fun timeColumn(): Dp = 64.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
+
+/** "10:42", without the AM / PM, for the little moving chip. */
+@Composable
+private fun shortTime(ms: Long): String {
+    val h24 = android.text.format.DateFormat.is24HourFormat(androidx.compose.ui.platform.LocalContext.current)
+    return java.text.SimpleDateFormat(if (h24) "HH:mm" else "h:mm", androidx.compose.ui.platform.LocalConfiguration.current.locales[0]).format(java.util.Date(ms))
+}
+
+/**
+ * The left side of a class that's on now, as a little ruler: when it started at the top, when it
+ * ends at the bottom, and the time chip riding between them, joined to the line on the card.
+ */
+@Composable
+private fun NowRider(c: ScheduledClass, now: Long, at: () -> Float, timeW: Dp, modifier: Modifier) {
+    val small = Type.caption.copy(fontSize = 12.sp, lineHeight = 14.sp)
+    androidx.compose.ui.layout.Layout(
+        content = {
+            T(hm(c.startMs), small, sub = true, maxLines = 1)
+            T(hm(c.endMs), small, faint = true, maxLines = 1)
+            Row(Modifier.width(timeW + TIME_GAP), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.background(P.sky, SquircleShape(50)).padding(horizontal = 9.dp, vertical = 4.dp)) { T(shortTime(now), Type.caption, color = P.onHero, maxLines = 1) }
+                Box(Modifier.weight(1f).height(2.dp).background(P.skyInk.copy(alpha = 0.85f)))
+                Box(Modifier.size(8.dp).background(P.skyInk, androidx.compose.foundation.shape.CircleShape))
+            }
+        },
+        modifier = modifier,
+    ) { ms, cons ->
+        val loose = cons.copy(minWidth = 0, minHeight = 0)
+        val a = ms[0].measure(loose.copy(maxWidth = timeW.roundToPx())); val b = ms[1].measure(loose.copy(maxWidth = timeW.roundToPx())); val chip = ms[2].measure(loose)
+        val h = cons.maxHeight
+        layout(cons.maxWidth, h) {
+            val y = h * at()
+            val inset = 6.dp.roundToPx()
+            // The end times step aside as the chip passes over them.
+            fun fade(top: Int, height: Int): Float {
+                val gap = kotlin.math.abs(y - (top + height / 2f)) - (chip.height + height) / 2f
+                return (gap / 8.dp.toPx() + 0.4f).coerceIn(0f, 1f)
+            }
+            a.placeWithLayer(0, inset) { alpha = fade(inset, a.height) }
+            b.placeWithLayer(0, h - b.height - inset) { alpha = fade(h - b.height - inset, b.height) }
+            // Its dot sits on the card's edge, on the line.
+            chip.place(4.dp.roundToPx(), (y - chip.height / 2f).toInt())
         }
     }
 }
@@ -193,8 +269,8 @@ fun ClassRow(c: ScheduledClass, onClick: (() -> Unit)? = null, now: Long = Syste
 /** The staple between two periods of one lab: two bars bridging the cards, and a tag. */
 @Composable
 private fun LabLink(periods: Int) {
-    Row(Modifier.fillMaxWidth().height(30.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.width(64.dp).fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
+    Row(Modifier.fillMaxWidth().height(30.dp), horizontalArrangement = Arrangement.spacedBy(TIME_GAP)) {
+        Box(Modifier.width(timeColumn()).fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
             Box(Modifier.padding(start = 16.dp).width(2.dp).fillMaxHeight().background(P.lilac.copy(alpha = 0.6f)))
         }
         Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
@@ -211,24 +287,32 @@ private fun LabLink(periods: Int) {
 
 /** One class, or a lab's linked periods. */
 @Composable
-fun ClassGroup(group: List<ScheduledClass>, now: Long = System.currentTimeMillis(), onClick: (() -> Unit)? = null) {
-    if (group.size == 1) { ClassRow(group[0], onClick, now, lab = isLabRoom(group[0].room)); return }
+fun ClassGroup(group: List<ScheduledClass>, now: Long = System.currentTimeMillis(), onClick: (() -> Unit)? = null, showNow: Boolean = false, clashing: Set<ScheduledClass> = emptySet()) {
+    if (group.size == 1) { ClassRow(group[0], onClick, now, lab = isLabRoom(group[0].room), showNow = showNow, clash = group[0] in clashing); return }
     Column {
         group.forEachIndexed { i, c ->
-            if (i > 0) LabLink(group.size)
-            ClassRow(c, onClick, now, lab = true)
+            if (i > 0) {
+                if (showNow && now >= group[i - 1].endMs && now < c.startMs) Box(Modifier.padding(top = 8.dp)) { NowMarker(now) }
+                LabLink(group.size)
+            }
+            ClassRow(c, onClick, now, lab = true, showNow = showNow, clash = c in clashing)
         }
     }
 }
 
-/** A day's classes with lab periods linked and the "now" marker where it falls. */
+/**
+ * A day's classes with lab periods linked and the "now" marker where it falls: riding down the
+ * class that's on, or between the cards when nothing is.
+ */
 @Composable
 fun ClassTimeline(classes: List<ScheduledClass>, now: Long, showNow: Boolean, startIndex: Int = 0, onClick: (() -> Unit)? = null) {
     val groups = labGroups(classes)
-    var nowShown = !showNow
+    val clashing = remember(classes) { com.student.amizoneplus.logic.findClashes(classes).flatMap { it.classes }.toSet() }
+    // A class that's on (or a break inside a lab) carries the marker itself.
+    var nowShown = !showNow || groups.any { g -> g.any { it.state != "cancelled" && now >= it.startMs && now < it.endMs } || (g.size > 1 && now >= g.first().startMs && now < g.last().endMs) }
     groups.forEachIndexed { i, g ->
         if (!nowShown && g.first().startMs > now) { nowShown = true; NowMarker(now) }
-        Rise(startIndex + i) { ClassGroup(g, now, onClick) }
+        Rise(startIndex + i) { ClassGroup(g, now, onClick, showNow, clashing) }
     }
     if (!nowShown && groups.isNotEmpty()) NowMarker(now)
 }
@@ -238,7 +322,7 @@ fun ClassTimeline(classes: List<ScheduledClass>, now: Long, showNow: Boolean, st
 fun NowMarker(now: Long) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.background(P.sky, SquircleShape(50)).padding(horizontal = 10.dp, vertical = 4.dp)) { T(hm(now), Type.caption, color = P.onHero) }
-        Box(Modifier.weight(1f).height(1.5.dp).background(P.sky.copy(alpha = 0.6f)))
+        Box(Modifier.weight(1f).height(1.5.dp).background(P.skyInk.copy(alpha = 0.6f)))
     }
 }
 
