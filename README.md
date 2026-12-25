@@ -55,6 +55,10 @@ Native Kotlin and Jetpack Compose, with no server in between: the app reads Amiz
 
 Fonts are [Barlow Condensed](FONTS-OFL-Barlow.txt) and [DM Sans](FONTS-OFL-DMSans.txt), both under the SIL Open Font License.
 
+## Licence
+
+© 2026 Shynxo. All rights reserved. You're welcome to read the code and use the official app, but please don't copy, reuse or republish any of it without written permission. The full terms are in [LICENSE](LICENSE); to ask, [open an issue](../../issues).
+
 ---
 
 <p align="center">Designed and put together by <b>Shynxo</b> ✦</p>

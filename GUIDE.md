@@ -3,7 +3,6 @@
 A native Kotlin + Jetpack Compose rewrite of Amizone+. No React Native, no C++,
 so it builds anywhere on Windows (no path-length problems) and the release APK is ~2 MB.
 
-**Every file's complete contents are in [`ALL-FILES.md`](ALL-FILES.md)**, ready to copy-paste.
 This guide explains what each file does and how to use the project.
 
 ---
@@ -29,22 +28,7 @@ compileSdk/targetSdk 37 · minSdk 26 (Android 8+). Gradle JDK = Android Studio's
 
 ---
 
-## 2. Recreating it by hand
-
-1. **New Project → Empty Activity** (Compose). Name `AmizonePlus`, package `com.student.amizoneplus`,
-   language Kotlin, min SDK 26, build configuration **Kotlin DSL**.
-2. Replace the generated Gradle files with ours (section 3, "Build setup"), then **Sync Now**.
-3. Create the packages under `app/src/main/java/com/student/amizoneplus/`:
-   `data`, `logic`, `work`, `ui`, `ui/theme`, `ui/kit`, `ui/shell`, `ui/screens`.
-4. Create each file in the order of the table below (each only depends on files above it),
-   pasting the contents from `ALL-FILES.md`.
-5. Add the resources (`res/values`, `res/xml`) and the launcher icons (`res/mipmap-*` —
-   copy them from this project, or make your own via **New → Image Asset**).
-6. Run ▶.
-
----
-
-## 3. Every file and what it does
+## 2. Every file and what it does
 
 ### Build setup
 | File | Purpose |
@@ -127,7 +111,7 @@ compileSdk/targetSdk 37 · minSdk 26 (Android 8+). Gradle JDK = Android Studio's
 
 ---
 
-## 4. Making changes
+## 3. Making changes
 
 - **Amizone changed a page?** Fix the selector in `data/Parsers.kt`.
 - **Colours / fonts / spacing / motion?** `ui/theme/Theme.kt` (`P`, `Type`, `L`, `Motion`).
